@@ -1,0 +1,67 @@
+using BratnavaFC.Domain.Entities;
+using BratnavaFC.Domain.Enums;
+using Xunit;
+
+namespace BratnavaFC.Tests;
+
+public sealed class MatchLiveScoreTests
+{
+    [Fact]
+    public void QuickAndDetailedGoals_AreCombinedWithoutLosingEitherKind()
+    {
+        var (match, teamA, teamB) = StartedMatch();
+
+        match.IncrementReplayGoal(MatchEventType.GolTimeA);
+        match.AddGoalByMatchPlayer(teamB.Id, null, 42);
+
+        Assert.Equal(1, match.QuickTeamAGoals);
+        Assert.Equal(0, match.QuickTeamBGoals);
+        Assert.Equal(1, match.TeamAGoals);
+        Assert.Equal(1, match.TeamBGoals);
+    }
+
+    [Fact]
+    public void EditingDetailedGoal_DoesNotEraseQuickGoal()
+    {
+        var (match, teamA, teamB) = StartedMatch();
+        match.IncrementReplayGoal(MatchEventType.GolTimeA);
+        match.AddGoalByMatchPlayer(teamB.Id, null, 15);
+        var goal = Assert.Single(match.Goals);
+
+        match.UpdateGoal(goal.Id, teamA.Id, null, 20);
+
+        Assert.Equal(2, match.TeamAGoals);
+        Assert.Equal(0, match.TeamBGoals);
+    }
+
+    [Fact]
+    public void OwnGoal_IsAddedToOpponentAlongsideQuickGoals()
+    {
+        var (match, teamA, _) = StartedMatch();
+        match.IncrementReplayGoal(MatchEventType.GolTimeB);
+
+        match.AddGoalByMatchPlayer(teamA.Id, null, 33, isOwnGoal: true);
+
+        Assert.Equal(0, match.TeamAGoals);
+        Assert.Equal(2, match.TeamBGoals);
+    }
+
+    private static (MatchEntity Match, MatchPlayerEntity TeamA, MatchPlayerEntity TeamB) StartedMatch()
+    {
+        var groupId = Guid.NewGuid();
+        var match = new MatchEntity(groupId, DateTime.UtcNow, "Quadra");
+        var playerA = new PlayerEntity("Jogador A", Guid.NewGuid(), groupId, 0, false);
+        var playerB = new PlayerEntity("Jogador B", Guid.NewGuid(), groupId, 0, false);
+        var teamA = new MatchPlayerEntity(playerA.Id);
+        var teamB = new MatchPlayerEntity(playerB.Id);
+
+        match.AddPlayer(teamA, playerA);
+        match.AddPlayer(teamB, playerB);
+        teamA.SetTeam(1);
+        teamB.SetTeam(2);
+        typeof(MatchEntity).GetProperty(nameof(MatchEntity.Status))!
+            .SetValue(match, MatchStatus.Started);
+
+        return (match, teamA, teamB);
+    }
+}

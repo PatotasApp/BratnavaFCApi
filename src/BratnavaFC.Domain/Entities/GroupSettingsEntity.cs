@@ -32,6 +32,14 @@ public sealed class GroupSettingsEntity : BaseEntity
 
     public int MinPlayers { get; private set; }
     public int MaxPlayers { get; private set; }
+    public bool PrioritizeGoalkeepers { get; private set; }
+
+    public void SetPrioritizeGoalkeepers(bool value)
+    {
+        if (value && MaxPlayers < 2)
+            throw new InvalidOperationException("O limite deve ser de pelo menos 2 jogadores para priorizar goleiros.");
+        PrioritizeGoalkeepers = value;
+    }
 
     public string? DefaultPlaceName { get; private set; }
     public string? DefaultPlaceAddress { get; private set; }
@@ -324,6 +332,9 @@ public sealed class GroupSettingsEntity : BaseEntity
 
         if (maxPlayers > 22)
             throw new InvalidOperationException("MaxPlayers nao pode ser maior que 22.");
+
+        if (PrioritizeGoalkeepers && maxPlayers < 2)
+            throw new InvalidOperationException("O limite deve ser de pelo menos 2 jogadores para priorizar goleiros.");
 
         MinPlayers = minPlayers;
         MaxPlayers = maxPlayers;

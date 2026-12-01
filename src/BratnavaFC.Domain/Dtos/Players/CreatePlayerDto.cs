@@ -13,4 +13,7 @@ public sealed record CreatePlayerDto(
     int? GuestStarRating = null,
     int? AttackRating = null,
     int? DefenseRating = null,
-    int? OverallRating = null);
+    int? OverallRating = null,
+    int? FootworkRating = null,
+    int? ReflexRating = null,
+    int? PositioningRating = null);

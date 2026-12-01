@@ -101,8 +101,8 @@ public sealed class CampeonatoFluxoTests : IClassFixture<CampeonatoPostgresFixtu
 
         // Fase 0 continua valendo: nada disso aparece no histórico de partidas.
         db.ChangeTracker.Clear();
-        (await db.Matches.CountAsync()).Should().Be(0);
-        (await db.Matches.IgnoreQueryFilters().CountAsync()).Should().Be(3);
+        (await db.Matches.CountAsync()).Should().Be(3);
+        (await db.Matches.IgnoreQueryFilters().CountAsync(m => m.ChampionshipId == id)).Should().Be(3);
     }
 
     [Fact]
@@ -234,7 +234,7 @@ public sealed class CampeonatoFluxoTests : IClassFixture<CampeonatoPostgresFixtu
         Ok(await sut.CancelAsync(groupId, id, Ct));
 
         db.ChangeTracker.Clear();
-        (await db.Matches.IgnoreQueryFilters().CountAsync()).Should().Be(0);
+        (await db.Matches.IgnoreQueryFilters().CountAsync(m => m.ChampionshipId != null)).Should().Be(0);
         (await db.Championships.SingleAsync()).Status.Should().Be(ChampionshipStatus.Cancelled);
     }
 
@@ -367,7 +367,11 @@ public sealed class CampeonatoFluxoTests : IClassFixture<CampeonatoPostgresFixtu
 
         // Com 2 times usa as estratégias da partida (formato de 2 times, direto no serviço de sorteio).
         var pool = players.Select(p => new BratnavaFC.Domain.Dtos.PlayerRequestDto(p.Id, p.Name, goalkeepers.Contains(p.Id))).ToList();
-        var two = Ok(await new ChampionshipTeamDrawService(stats).GenerateAsync(pool, 2, StrategyType.Algorithm, true, ct: Ct));
+        var drawService = new ChampionshipTeamDrawService(stats);
+        (await drawService.GenerateAsync(pool, 2, StrategyType.Algorithm, true, ct: Ct))
+            .Error.Should().Contain("mais goleiros");
+        pool = pool.Select(p => p.Id == players[3].Id ? p with { IsGoalkeeper = false } : p).ToList();
+        var two = Ok(await drawService.GenerateAsync(pool, 2, StrategyType.Algorithm, true, ct: Ct));
         two[0].Teams.SelectMany(t => t.PlayerIds).Should().HaveCount(9);
         two[0].Teams.Should().OnlyContain(t => t.GoalkeeperPlayerId != null);
 
@@ -682,6 +686,7 @@ public sealed class CampeonatoFluxoTests : IClassFixture<CampeonatoPostgresFixtu
     {
         var group = new GroupEntity("Bratnava FC", null, Guid.NewGuid());
         db.Groups.Add(group);
+        TestHelpers.AddDrawHistory(db, group.Id);
 
         var players = new List<PlayerEntity>();
         for (var i = 0; i < count; i++)

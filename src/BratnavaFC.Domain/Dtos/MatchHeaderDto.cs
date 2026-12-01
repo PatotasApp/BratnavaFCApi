@@ -32,5 +32,8 @@ namespace BratnavaFC.Domain.Dtos
         /// Null para partidas antigas. Usar para timeline de gols no frontend.
         /// </summary>
         public DateTime? ActualStartTime { get; init; }
+        public int GameClockDurationSeconds { get; init; }
+        public int GameClockElapsedSeconds { get; init; }
+        public DateTime? GameClockRunningSinceUtc { get; init; }
     }
 }

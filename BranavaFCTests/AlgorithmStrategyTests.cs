@@ -435,15 +435,9 @@ public class AlgorithmStrategyTests
 
             (eInA || eInB).Should().BeTrue("E must be in one of the two teams");
 
-            // Weight of the containing team before E was added
-            double containingWeightBeforeE = eInA
-                ? opt.TeamAWeight - weakestWeight
-                : opt.TeamBWeight - weakestWeight;
-
-            double otherWeight = eInA ? opt.TeamBWeight : opt.TeamAWeight;
-
-            containingWeightBeforeE.Should().BeGreaterThanOrEqualTo(otherWeight - 1e-9,
-                "the odd player must be added to the stronger team");
+            opt.TeamA.Count.Should().BeOneOf(2, 3);
+            opt.TeamB.Count.Should().BeOneOf(2, 3);
+            opt.TeamA.Count.Should().NotBe(opt.TeamB.Count);
         }
     }
 

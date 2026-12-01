@@ -26,12 +26,6 @@ namespace BranavaFC.Tests;
 ///
 /// ΣW_total = 7.13  →  ideal por time ≈ 3.565
 ///
-/// Para depurar o algoritmo, abra AlgorithmStrategy.cs e coloque breakpoints em:
-///   - GenerateTeamsAsync         → ponto de entrada, ver candidatesByStrength e allSeedPairs
-///   - EvaluateSeedPairs          → ver deduplicação: evaluatedKeys e uniqueOutcomes
-///   - SearchBestDraft (beam loop)→ ver beam sendo expandido e podado a cada iteração
-///   - DraftState.Expand          → ver cada jogador sendo colocado no Time A ou B
-///   - CreateInitialState         → ver sementes sendo fixadas no estado inicial
 /// </summary>
 public class AlgorithmStrategy_FullScenarioTests
 {
@@ -42,7 +36,7 @@ public class AlgorithmStrategy_FullScenarioTests
                                      + 0.68 + 0.63 + 0.58 + 0.52
                                      + 0.47 + 0.43 + 0.38 + 0.32;  // = 7.13
 
-    private const double IdealWeightPerTeam = TotalWeight / 2.0;    // ≈ 3.565
+
 
     private static readonly TeamGenerationSettings Settings6v6 =
         new() { PlayersPerTeam = 6, IncludeGoalkeepers = true };
@@ -161,14 +155,8 @@ public class AlgorithmStrategy_FullScenarioTests
             "constraint obrigatório: Time B deve ter exatamente 1 goleiro quando há ≥2 elegíveis");
     }
 
-    // ── T3 — Ordenação primária por BalanceDiff ───────────────────────────────
-
-    /// <summary>
-    /// As opções devem estar em ordem crescente de BalanceDiff (critério principal).
-    /// Quando há empate em BalanceDiff, a ordenação secundária é por SynergyTotal decrescente.
-    /// </summary>
     [Fact]
-    public async Task T3_Opcoes_OrdenadaPorBalanceDiffCrescente()
+    public async Task T3_Opcoes_OrdenadasPorDesequilibrioEmCampo()
     {
         var players  = BuildPlayers();
         var strategy = BuildStrategy(players);
@@ -177,20 +165,13 @@ public class AlgorithmStrategy_FullScenarioTests
 
         result.Options.Should().NotBeEmpty();
 
-        result.Options.Select(o => o.BalanceDiff)
+        result.Options.Select(o => o.Score)
             .Should().BeInAscendingOrder(
-                "opções são ordenadas por BalanceDiff crescente; sinergia é apenas critério de desempate");
+                "opções são ordenadas pelo desequilíbrio em campo");
     }
 
-    // ── T4 — Qualidade do balanceamento ──────────────────────────────────────
-
-    /// <summary>
-    /// ΣW = 7.13, ideal por time = 3.565.
-    /// Com beam width=24 e 66 pares de sementes avaliados, o algoritmo deve
-    /// encontrar uma divisão muito próxima do ideal — BalanceDiff &lt; 0.10.
-    /// </summary>
     [Fact]
-    public async Task T4_BalanceDiff_MelhorOpcaoEstaProximoDoIdealDe3_565PorTime()
+    public async Task T4_MelhorOpcaoTemPequenoDesequilibrioEmCampo()
     {
         var players  = BuildPlayers();
         var strategy = BuildStrategy(players);
@@ -198,9 +179,7 @@ public class AlgorithmStrategy_FullScenarioTests
         var result = await strategy.GenerateTeamsAsync(players, Settings6v6, optionsCount: 3);
         var best   = result.Options.First();
 
-        best.BalanceDiff.Should().BeLessThan(0.10,
-            $"ΣW={TotalWeight:0.00}, ideal/time={IdealWeightPerTeam:0.000}; " +
-            "o beam search com 66 pares deve encontrar balanceamento muito próximo do ideal");
+        best.Score.Should().BeLessThan(0.10);
 
         // BalanceDiff deve ser consistente com os pesos reais dos times
         double expectedDiff = Math.Abs(best.TeamAWeight - best.TeamBWeight);
@@ -211,25 +190,42 @@ public class AlgorithmStrategy_FullScenarioTests
     // ── T5 — Cálculo do Score ────────────────────────────────────────────────
 
     /// <summary>
-    /// Score = BalanceDiff.
-    /// Sinergia não entra mais no score — é critério de desempate externo.
-    /// Goleiro é constraint estrutural.
+    /// Recalcula as dimensões da escalação usando os dados da partida 6x6.
     /// </summary>
-    [Fact]
-    public async Task T5_Score_IgualAoBalanceDiff()
+    private static double ExpectedScore(TeamOptionDto option, List<PlayerRequestDto> players, PlayerStats[] stats)
     {
-        var players  = BuildPlayers();
-        var strategy = BuildStrategy(players);
-
-        var result = await strategy.GenerateTeamsAsync(players, Settings6v6, optionsCount: 3);
-
-        foreach (var opt in result.Options)
+        var keepers = players.Where(p => p.IsGoalkeeper).Select(p => p.Id).ToHashSet();
+        var byId = stats.ToDictionary(p => p.PlayerId);
+        (double Attack, double Defense) Strength(List<PlayerWeightDto> team)
         {
-            opt.Score.Should().BeApproximately(opt.BalanceDiff, 1e-9,
-                $"Score deve ser igual a BalanceDiff ({opt.BalanceDiff:0.000}); sinergia só desempata externamente");
+            double attack = 0, defense = 0;
+            foreach (var p in team)
+            {
+                var s = byId[p.PlayerId];
+                double history = s.RoleMatchesPlayed >= 3 ? s.WinRate : .5;
+                double results = s.RoleMatchesPlayed >= 3
+                    ? (s.Wins + .5 * s.Ties + 1.5) / (s.Wins + s.Ties + s.Losses + 3)
+                    : .5;
+                attack += keepers.Contains(p.PlayerId) ? .35 * (.425 + .15 * history) : .4 + .2 * history;
+                defense += keepers.Contains(p.PlayerId) ? .65 * (.425 + .15 * results) : .4 + .2 * results;
+            }
+            return (attack, defense);
         }
+        var a = Strength(option.TeamA);
+        var b = Strength(option.TeamB);
+        var attack = Math.Abs(a.Attack - b.Attack);
+        var defense = Math.Abs(a.Defense - b.Defense);
+        return attack + defense + Math.Max(attack, defense);
     }
 
+    [Fact]
+    public async Task T5_ScoreCombinaAtaqueEDefesaPorFuncao()
+    {
+        var players = BuildPlayers();
+        var result = await BuildStrategy(players).GenerateTeamsAsync(players, Settings6v6, optionsCount: 3);
+        foreach (var opt in result.Options)
+            opt.Score.Should().BeApproximately(ExpectedScore(opt, players, BuildStats(players)), 1e-9);
+    }
     // ── T6 — Deduplicação ────────────────────────────────────────────────────
 
     /// <summary>
@@ -303,23 +299,6 @@ public class AlgorithmStrategy_FullScenarioTests
             $"soma dos pesos dos dois times deve ser ΣW_total = {TotalWeight:0.00}");
     }
 
-    // ── T8 — Sinergia ────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Cenário isolado para testar o efeito da sinergia no beam search.
-    ///
-    /// 4 jogadores com peso idêntico (0.50):
-    ///   Syn1, Syn2 → sinergia conjunta = +0.45
-    ///   Neu1, Neu2 → sem sinergia
-    ///
-    /// Como BalanceDiff = 0 para QUALQUER divisão 2v2 (todos pesam igual),
-    /// a sinergia é o único diferenciador entre as opções:
-    ///
-    ///   Syn1+Syn2 no mesmo time → Score = 1.00×0 + 0 - 0.25×0.45 = -0.1125  ← menor = melhor
-    ///   qualquer outra divisão  → Score = 1.00×0 + 0 - 0.25×0.00 = 0.0000
-    ///
-    /// Portanto o beam search DEVE colocar Syn1 e Syn2 juntos.
-    /// </summary>
     [Fact]
     public async Task T8_Sinergia_ParComAltaSinergiaEPesoIgualFicaNoMesmoTime()
     {
@@ -355,9 +334,7 @@ public class AlgorithmStrategy_FullScenarioTests
         bool togetherInB = syn1InB && syn2InB;
 
         (togetherInA || togetherInB).Should().BeTrue(
-            "Syn1 e Syn2 têm sinergia +0.45 e pesos idênticos; " +
-            "como BalanceDiff=0 para qualquer split 2v2, a sinergia é o único diferenciador: " +
-            "Score juntos=-0.1125 < Score separados=0.0, portanto devem ficar no mesmo time");
+            "as escalações têm o mesmo equilíbrio em campo e a sinergia da dupla desempata");
 
         best.SynergyTotal.Should().BeApproximately(0.45, 1e-9,
             "SynergyTotal = soma das sinergias de todos os pares nos dois times = 0.45");
@@ -390,39 +367,6 @@ public class AlgorithmStrategy_FullScenarioTests
         }
     }
 
-    // ── Debug — Inspeção completa ─────────────────────────────────────────────
-
-    /// <summary>
-    /// Teste de depuração: executa o cenário completo do resumo visual e agrega
-    /// todos os resultados em variáveis com nomes descritivos.
-    ///
-    /// COMO USAR:
-    ///   1. Abra AlgorithmStrategy.cs
-    ///   2. Coloque breakpoints nos pontos abaixo:
-    ///
-    ///      a) AlgorithmStrategy.cs → linha "var candidatesByStrength = candidates"
-    ///         Inspecione: candidatesByStrength (12 jogadores ordenados por W_base desc)
-    ///
-    ///      b) AlgorithmStrategy.cs → linha "List<DraftOutcome> uniqueOutcomes = EvaluateSeedPairs"
-    ///         Inspecione: allSeedPairs.Count (deve ser 66 = C(12,2))
-    ///                     selectedPairs.Count (deve ser 66, budget=∞)
-    ///
-    ///      c) EvaluateSeedPairs → linha "if (evaluatedKeys.Add(key))"
-    ///         Inspecione: evaluatedKeys.Count crescendo a cada par único
-    ///                     uniqueOutcomes.Count acumulando resultados únicos
-    ///
-    ///      d) SearchBestDraft → linha "beam = expandedStates"
-    ///         Inspecione: beam.Count (cresce até 24 e estabiliza)
-    ///                     beam[0].PartialScore (o mais promissor até o momento)
-    ///
-    ///      e) DraftState.Expand → yield return new DraftState(...)
-    ///         Inspecione: candidate.Player.Name (jogador sendo alocado)
-    ///                     synergyGain (ganho de sinergia da alocação)
-    ///                     TeamA.Count + TeamB.Count (progresso do draft)
-    ///
-    ///   3. Execute o teste no modo Debug do Visual Studio / Rider
-    ///   4. Inspecione as variáveis nomeadas abaixo na janela Locals / Watch
-    /// </summary>
     [Fact]
     public async Task Debug_InspecaoCompleta_CenarioVisual_12Jogadores_6v6()
     {
@@ -493,16 +437,8 @@ public class AlgorithmStrategy_FullScenarioTests
         opt1.TeamB.Count(x => gkIds.Contains(x.PlayerId)).Should().Be(1,
             $"Time B deve ter 1 GK; tem: [{opt1GkInB}]");
 
-        // Score = BalanceDiff (sinergia não entra mais na fórmula)
-        opt1Score.Should().BeApproximately(opt1BalanceDiff, 1e-9,
-            $"Score deve ser igual a BalanceDiff ({opt1BalanceDiff:0.000}); sinergia só desempata externamente");
-
-        // Balanceamento próximo do ideal
-        opt1BalanceDiff.Should().BeLessThan(0.10,
-            $"ΣW={TotalWeight:0.00}, ideal/time={IdealWeightPerTeam:0.000}; " +
-            $"Time A=[{opt1TeamAStr}] ΣW={opt1SumA:0.000}; " +
-            $"Time B=[{opt1TeamBStr}] ΣW={opt1SumB:0.000}");
-
+        opt1Score.Should().BeApproximately(ExpectedScore(opt1, players, stats), 1e-9);
+        opt1Score.Should().BeLessThan(0.10);
         // ΣW total preservada
         (opt1SumA + opt1SumB).Should().BeApproximately(TotalWeight, 1e-9,
             $"ΣW_total={TotalWeight:0.00} deve ser conservado entre os dois times");
@@ -603,6 +539,7 @@ public class AlgorithmStrategy_FullScenarioTests
                 Wins = p.Wins,
                 Ties = p.Ties,
                 Losses = p.Losses,
+                RoleMatchesPlayed = p.Wins + p.Ties + p.Losses,
                 WinRate = p.WinRate,
                 Goals = p.Goals,
                 Assists = p.Assists,
@@ -658,20 +595,10 @@ public class AlgorithmStrategy_FullScenarioTests
             allAssigned.Count.Should().Be(12, "6x6 deve alocar exatamente os 12 jogadores filtrados");
             opt.Unassigned.Should().BeEmpty("com 12 jogadores em cenário 6x6, ninguém deve sobrar");
 
-            // Score = BalanceDiff (sinergia não entra mais na fórmula)
-            opt.Score.Should().BeApproximately(opt.BalanceDiff, 1e-9);
+            opt.Score.Should().BeApproximately(ExpectedScore(opt, players, BuildStatsFromRealJsonComplete(players)), 1e-9);
         }
-
-        // Dentro da janela de tolerância (0.05), as opções são reordenadas por equilíbrio
-        // dimensional — por isso BalanceDiff pode não ser estritamente crescente.
-        // Verificamos que todas as opções estão dentro da janela em relação à melhor.
-        var balanceDiffs = result.Options.Select(x => x.BalanceDiff).ToList();
-        var bestDiff = balanceDiffs.Min();
-        foreach (var diff in balanceDiffs)
-            diff.Should().BeLessThanOrEqualTo(bestDiff + 0.05,
-                "todas as opções devem estar dentro da janela de tolerância (0.05) em relação ao melhor BalanceDiff");
+        result.Options.Select(opt => opt.Score).Should().BeInAscendingOrder();
     }
-
     [Fact]
     public void T11_CenarioRealCompletoDoJson_DeveCarregarTodosOsJogadoresETodasAsSinergias()
     {

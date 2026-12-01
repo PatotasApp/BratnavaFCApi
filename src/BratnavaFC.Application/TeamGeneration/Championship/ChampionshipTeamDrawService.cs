@@ -1,5 +1,4 @@
 using BratnavaFC.Application.Abstractions;
-using BratnavaFC.Application.TeamGeneration.MultiTeam;
 using BratnavaFC.Domain.Common;
 using BratnavaFC.Domain.Dtos;
 using BratnavaFC.Domain.Models;
@@ -16,7 +15,9 @@ public sealed record ChampionshipDrawTeam(IReadOnlyList<Guid> PlayerIds, Guid? G
 public sealed record ChampionshipDrawOption(
     IReadOnlyList<ChampionshipDrawTeam> Teams,
     IReadOnlyList<Guid> UnassignedPlayerIds,
-    double StrengthDifference);
+    double StrengthDifference,
+    DrawCoverage? Coverage = null,
+    bool? SearchLimited = null);
 
 /// <summary>
 /// Sorteio do campeonato com os mesmos métodos da partida (Manual, Aleatório, Algoritmo,
@@ -32,13 +33,11 @@ public sealed class ChampionshipTeamDrawService
 
     private readonly IPlayerStatsService _stats;
     private readonly TeamGenerationService _twoTeams;
-    private readonly MultiTeamGenerationService _multiTeam;
 
     public ChampionshipTeamDrawService(IPlayerStatsService stats, ILoggerFactory? loggerFactory = null)
     {
         _stats = stats ?? throw new ArgumentNullException(nameof(stats));
         _twoTeams = new TeamGenerationService(stats, loggerFactory ?? NullLoggerFactory.Instance);
-        _multiTeam = new MultiTeamGenerationService(stats);
     }
 
     public async Task<Result<List<ChampionshipDrawOption>>> GenerateAsync(
@@ -71,7 +70,10 @@ public sealed class ChampionshipTeamDrawService
         if (pool.Count < teamCount)
             return Fail("Há menos jogadores para sortear do que times.");
 
-        var statsResult = await LoadStatsByPlayerId(_stats, players, ct).ConfigureAwait(false);
+        if (pool.Count(p => p.IsGoalkeeper) > teamCount)
+            return Fail("Há mais goleiros do que times. Escolha quem vai ao gol e ajuste as funções antes de sortear.");
+
+        var statsResult = await LoadStatsByPlayerId(_stats, pool, ct).ConfigureAwait(false);
         if (!statsResult.Success)
             return Fail(statsResult.Error ?? "Não foi possível calcular a força dos jogadores.");
         var statsById = statsResult.Data!;
@@ -82,10 +84,29 @@ public sealed class ChampionshipTeamDrawService
             var unrated = pool.Where(p => !p.IsGoalkeeper).FirstOrDefault(p =>
             {
                 var s = StatsOf(p);
-                return !s.AttackRatingNorm.HasValue || !s.DefenseRatingNorm.HasValue || !s.PhysicalRatingNorm.HasValue;
+                return !s.IsPlayingAlternateRole && (!s.AttackRatingNorm.HasValue || !s.DefenseRatingNorm.HasValue || !s.PhysicalRatingNorm.HasValue);
             });
             if (unrated is not null)
                 return Fail($"Por perfil precisa das notas de ataque, defesa e físico de todos os jogadores de linha (falta {unrated.Name}).");
+        }
+
+        if (strategy is StrategyType.Algorithm or StrategyType.Profile)
+        {
+            var candidates = pool.Select(p => new BalanceCandidate(p, StatsOf(p))).ToList();
+            var useHistory = strategy == StrategyType.Algorithm;
+            var search = BalancedTeamSearch.Generate(candidates, teamCount, (pool.Count + teamCount - 1) / teamCount,
+                optionsCount, useHistory, ct);
+            var coverage = DrawCoverage.For(candidates);
+            var excluded = players.Where(p => !includeGoalkeepers && p.IsGoalkeeper).Select(p => p.Id).ToList();
+            return Result<List<ChampionshipDrawOption>>.Ok(search.Drafts.Select(draft =>
+            {
+                var teams = draft.Teams.Select(team => new ChampionshipDrawTeam(
+                    team.Select(p => p.Player.Id).ToList(),
+                    team.FirstOrDefault(p => p.Player.IsGoalkeeper)?.Player.Id,
+                    BalancedTeamSearch.OnFieldStrength(team, pool.Count / teamCount, useHistory))).ToList();
+                return new ChampionshipDrawOption(teams, excluded, teams.Max(t => t.Strength) - teams.Min(t => t.Strength),
+                    coverage, search.SearchLimited);
+            }).ToList());
         }
 
         List<List<List<Guid>>> byOption = teamCount == 2
@@ -93,9 +114,7 @@ public sealed class ChampionshipTeamDrawService
             : strategy switch
             {
                 StrategyType.Random => RandomTeams(pool, teamCount, optionsCount),
-                StrategyType.Algorithm => await BalancedTeamsAsync(pool, teamCount, optionsCount, ct).ConfigureAwait(false),
                 StrategyType.GroupByWins => ByWinsTeams(pool, teamCount, optionsCount, StatsOf),
-                StrategyType.Profile => ByProfileTeams(pool, teamCount, optionsCount, StatsOf),
                 _ => [],
             };
 
@@ -125,10 +144,7 @@ public sealed class ChampionshipTeamDrawService
                 Math.Round(strengths.Max() - strengths.Min(), 4)));
         }
 
-        // O Algoritmo já vem ordenado pelo critério dele; os outros, pelo equilíbrio.
-        if (strategy != StrategyType.Algorithm)
-            options = options.OrderBy(o => o.StrengthDifference).ToList();
-        return Result<List<ChampionshipDrawOption>>.Ok(options.Take(optionsCount).ToList());
+        return Result<List<ChampionshipDrawOption>>.Ok(options.OrderBy(o => o.StrengthDifference).Take(optionsCount).ToList());
     }
 
     // ── 2 times: as estratégias da partida ──────────────────────────────────
@@ -136,25 +152,9 @@ public sealed class ChampionshipTeamDrawService
     private async Task<List<List<List<Guid>>>> TwoTeamsAsync(
         List<PlayerRequestDto> pool, StrategyType strategy, int optionsCount, CancellationToken ct)
     {
-        // Como o app da partida: metade para baixo; o Algoritmo já põe o ímpar no time mais forte.
         int perTeam = Math.Max(1, pool.Count / 2);
-
-        // O Algoritmo da partida exige exatamente 1 goleiro por time e quebra com 3 ou mais;
-        // os goleiros além dos 2 primeiros entram como jogadores de linha.
-        var keptGoalkeepers = pool.Where(p => p.IsGoalkeeper).Take(2).Select(p => p.Id).ToHashSet();
-        var input = pool.Select(p => p.IsGoalkeeper && !keptGoalkeepers.Contains(p.Id) ? p with { IsGoalkeeper = false } : p).ToList();
-
-        TeamsOptionsResultDto? generated;
-        try
-        {
-            generated = (await _twoTeams.GenerateAsync(input, strategy, perTeam, includeGoalkeepers: true, optionsCount, ct)
-                .ConfigureAwait(false)).Data;
-        }
-        catch (ArgumentOutOfRangeException)
-        {
-            // Sem combinação possível na busca da partida: cai no equilíbrio para N times.
-            return await BalancedTeamsAsync(pool, 2, optionsCount, ct).ConfigureAwait(false);
-        }
+        var generated = (await _twoTeams.GenerateAsync(pool, strategy, perTeam, includeGoalkeepers: true, optionsCount, ct)
+            .ConfigureAwait(false)).Data;
         var options = (generated?.Options ?? [])
             .Select(o => new List<List<Guid>>
             {
@@ -163,8 +163,7 @@ public sealed class ChampionshipTeamDrawService
             })
             .ToList();
 
-        // Quem sobrou (o ímpar, ou os goleiros que o "Por perfil" deixa de fora) entra no time
-        // com menos jogadores: no campeonato todo mundo do sorteio joga.
+        // No campeonato, quem sobrou no sorteio aleatório ou por vitórias também recebe time.
         foreach (var option in options)
         {
             foreach (var left in pool.Where(p => !option.Any(t => t.Contains(p.Id))).OrderByDescending(p => p.IsGoalkeeper))
@@ -186,17 +185,6 @@ public sealed class ChampionshipTeamDrawService
         return options;
     }
 
-    private async Task<List<List<List<Guid>>>> BalancedTeamsAsync(
-        List<PlayerRequestDto> pool, int teamCount, int optionsCount, CancellationToken ct)
-    {
-        var goalkeepers = pool.Where(p => p.IsGoalkeeper).Select(p => p.Id).ToList();
-        var draw = await _multiTeam.GenerateAsync(pool, teamCount, MultiTeamStrategy.Balanced, goalkeepers, optionsCount, ct: ct)
-            .ConfigureAwait(false);
-        return (draw.Data?.Options ?? [])
-            .Select(o => o.Teams.Select(t => t.PlayerIds.ToList()).ToList())
-            .ToList();
-    }
-
     /// <summary>Ordena por vitórias (como na partida) e distribui em padrões diferentes.</summary>
     private static List<List<List<Guid>>> ByWinsTeams(
         List<PlayerRequestDto> pool, int teamCount, int optionsCount, Func<PlayerRequestDto, PlayerStats> statsOf)
@@ -215,54 +203,6 @@ public sealed class ChampionshipTeamDrawService
                 : teamCount - 1 - i % teamCount,
         ];
         return patterns.Take(Math.Max(optionsCount, 1)).Select(p => Distribute(ordered, teamCount, p)).ToList();
-    }
-
-    /// <summary>
-    /// Como o "Por perfil" da partida: ofensivos e defensivos espalhados entre os times,
-    /// equilibrando a soma do físico. Goleiros entram um por time.
-    /// </summary>
-    private static List<List<List<Guid>>> ByProfileTeams(
-        List<PlayerRequestDto> pool, int teamCount, int optionsCount, Func<PlayerRequestDto, PlayerStats> statsOf)
-    {
-        var options = new List<List<List<Guid>>>();
-        var capacities = Capacities(pool.Count, teamCount);
-        var goalkeepers = pool.Where(p => p.IsGoalkeeper).ToList();
-        var field = pool.Where(p => !p.IsGoalkeeper).ToList();
-        int Profile(PlayerRequestDto p)
-        {
-            var s = statsOf(p);
-            return AttackOf(s) > DefenseOf(s) ? 0 : DefenseOf(s) > AttackOf(s) ? 1 : 2;
-        }
-        var ordered = field
-            .OrderBy(Profile)
-            .ThenByDescending(p => PhysicalOf(statsOf(p)))
-            .ThenBy(p => p.Id)
-            .ToList();
-
-        for (var start = 0; start < teamCount && options.Count < optionsCount; start++)
-        {
-            var teams = Enumerable.Range(0, teamCount).Select(_ => new List<Guid>()).ToList();
-            var physical = new double[teamCount];
-            var profileCount = new int[teamCount, 3];
-            for (var i = 0; i < goalkeepers.Count; i++)
-                teams[(i + start) % teamCount].Add(goalkeepers[i].Id);
-
-            foreach (var player in ordered)
-            {
-                var profile = Profile(player);
-                var target = Enumerable.Range(0, teamCount)
-                    .Select(i => (i + start) % teamCount)
-                    .Where(i => teams[i].Count < capacities[i])
-                    .OrderBy(i => profileCount[i, profile])
-                    .ThenBy(i => physical[i])
-                    .First();
-                teams[target].Add(player.Id);
-                physical[target] += PhysicalOf(statsOf(player));
-                profileCount[target, profile]++;
-            }
-            options.Add(teams);
-        }
-        return options;
     }
 
     // ── Auxiliares ───────────────────────────────────────────────────────────

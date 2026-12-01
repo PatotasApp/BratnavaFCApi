@@ -4,6 +4,7 @@ using BratnavaFC.Domain.Common;
 using BratnavaFC.Domain.Constants;
 using BratnavaFC.Domain.Dtos;
 using BratnavaFC.Domain.Entities;
+using BratnavaFC.Domain.Models;
 using BratnavaFC.Domain.Enums;
 using BratnavaFC.Infrastructure.Cloudflare;
 using BratnavaFC.Infrastructure.Data;
@@ -544,14 +545,26 @@ public sealed class MatchService : IMatchService
 
         if (accept)
         {
-            var maxPlayers = await _context.GroupSettings
+            var settings = await _context.GroupSettings
                 .Where(x => x.GroupId == groupId)
-                .Select(x => x.MaxPlayers)
+                .Select(x => new { x.MaxPlayers, x.PrioritizeGoalkeepers })
                 .FirstOrDefaultAsync(ct);
+            var maxPlayers = settings?.MaxPlayers ?? 0;
             var acceptedCount = match.Players.Count(x =>
                 x.InviteResponse == InviteResponse.Accepted && x.Id != matchPlayer.Id);
+            var acceptedGoalkeepers = match.Players.Count(x =>
+                x.InviteResponse == InviteResponse.Accepted &&
+                x.Id != matchPlayer.Id &&
+                x.IsGoalkeeper);
 
-            if (maxPlayers > 0 && acceptedCount >= maxPlayers)
+            var isFull = !MatchCapacityPolicy.HasCapacity(
+                maxPlayers,
+                settings?.PrioritizeGoalkeepers == true,
+                matchPlayer.IsGoalkeeper,
+                acceptedCount,
+                acceptedGoalkeepers);
+
+            if (isFull)
             {
                 matchPlayer.JoinWaitingList();
                 action = "waiting";
@@ -570,11 +583,27 @@ public sealed class MatchService : IMatchService
 
             if (releasedSlot)
             {
+                var settings = await _context.GroupSettings
+                    .Where(x => x.GroupId == groupId)
+                    .Select(x => new { x.MaxPlayers, x.PrioritizeGoalkeepers })
+                    .FirstOrDefaultAsync(ct);
+                var acceptedGoalkeepers = match.Players.Count(x =>
+                    x.InviteResponse == InviteResponse.Accepted && x.IsGoalkeeper);
+                var acceptedFieldPlayers = match.Players.Count(x =>
+                    x.InviteResponse == InviteResponse.Accepted && !x.IsGoalkeeper);
+                var acceptedPlayers = acceptedGoalkeepers + acceptedFieldPlayers;
+
                 promoted = match.Players
                     .Where(x => x.InviteResponse == InviteResponse.Waiting)
                     .OrderBy(x => x.InviteRespondedAt ?? DateTimeOffset.MaxValue)
                     .ThenBy(x => x.CreateDate)
-                    .FirstOrDefault();
+                    .AsEnumerable()
+                    .FirstOrDefault(x => MatchCapacityPolicy.HasCapacity(
+                        settings?.MaxPlayers ?? 0,
+                        settings?.PrioritizeGoalkeepers == true,
+                        x.IsGoalkeeper,
+                        acceptedPlayers,
+                        acceptedGoalkeepers));
                 promoted?.PromoteFromWaitingList();
             }
         }
@@ -892,12 +921,69 @@ public sealed class MatchService : IMatchService
         var groupCheck = await EnsureGroupExistsAsync(groupId, ct);
         if (!groupCheck.Success) return groupCheck;
 
+        await using var transaction = _context.Database.CurrentTransaction is null && _context.Database.IsRelational()
+            ? await _context.Database.BeginTransactionAsync(ct)
+            : null;
+        if (_context.Database.IsNpgsql())
+            await _context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock(hashtext({matchId.ToString()}))", ct);
+
         var match = await LoadMatchForPlayersUpdateAsync(groupId, matchId, ct);
         if (match is null)
             return Result.Fail("Partida não encontrada.", ResultStatus.NotFound);
 
+        var player = match.Players.FirstOrDefault(x => x.Id == matchPlayerId);
+        if (player is null)
+            return Result.Fail("Jogador não encontrado na partida.", ResultStatus.NotFound);
+
+        var settings = await _context.GroupSettings
+            .Where(x => x.GroupId == groupId)
+            .Select(x => new { x.PrioritizeGoalkeepers, x.MaxPlayers })
+            .FirstOrDefaultAsync(ct);
+        var promoted = new List<MatchPlayerEntity>();
+        var movedToWaiting = false;
+        if (settings?.PrioritizeGoalkeepers == true && player.IsGoalkeeper != dto.IsGoalkeeper)
+        {
+            if (player.InviteResponse == InviteResponse.Accepted)
+            {
+                var others = match.Players.Where(x => x.Id != player.Id && x.InviteResponse == InviteResponse.Accepted).ToList();
+                var hasEarlierWaiting = match.Players.Any(x => x.Id != player.Id &&
+                    x.InviteResponse == InviteResponse.Waiting && x.IsGoalkeeper == dto.IsGoalkeeper);
+                if (hasEarlierWaiting || !MatchCapacityPolicy.HasCapacity(settings.MaxPlayers, true, dto.IsGoalkeeper,
+                    others.Count, others.Count(x => x.IsGoalkeeper)))
+                {
+                    player.JoinWaitingList();
+                    movedToWaiting = true;
+                }
+            }
+        }
+
         match.SetPlayerRole(matchPlayerId, dto.IsGoalkeeper);
+        if (settings?.PrioritizeGoalkeepers == true)
+        {
+            foreach (var waiting in match.Players.Where(x => x.InviteResponse == InviteResponse.Waiting)
+                .OrderBy(x => x.InviteRespondedAt ?? DateTimeOffset.MaxValue).ThenBy(x => x.CreateDate))
+            {
+                var accepted = match.Players.Where(x => x.InviteResponse == InviteResponse.Accepted).ToList();
+                if (!MatchCapacityPolicy.HasCapacity(settings.MaxPlayers, true, waiting.IsGoalkeeper,
+                    accepted.Count, accepted.Count(x => x.IsGoalkeeper))) continue;
+                waiting.PromoteFromWaitingList();
+                promoted.Add(waiting);
+                _context.ParticipationActionHistory.Add(new ParticipationActionHistoryEntity(
+                    groupId, "match", matchId, waiting.PlayerId, "promoted",
+                    "Promovido automaticamente da lista de espera."));
+            }
+            if (movedToWaiting)
+                _context.ParticipationActionHistory.Add(new ParticipationActionHistoryEntity(
+                    groupId, "match", matchId, player.PlayerId, "waiting",
+                    "Lista de espera após alteração de função."));
+        }
         await _context.SaveChangesAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
+        if (movedToWaiting && player.InviteResponse == InviteResponse.Waiting)
+            _ = NotifyWaitingListAsync(groupId, matchId, player.PlayerId, ct);
+        foreach (var p in promoted)
+            _ = NotifyPromotedFromWaitingListAsync(groupId, matchId, p.PlayerId, ct);
         return Result.Ok("Partida atualizada com sucesso.");
     }
 
@@ -1222,6 +1308,9 @@ public sealed class MatchService : IMatchService
                 TeamBGoals      = m.TeamBGoals,
                 LinkedPollId    = m.LinkedPollId,
                 ActualStartTime = m.ActualStartTime,
+                GameClockDurationSeconds = m.GameClockDurationSeconds,
+                GameClockElapsedSeconds = m.GameClockElapsedSeconds,
+                GameClockRunningSinceUtc = m.GameClockRunningSinceUtc,
             })
             .ToListAsync(ct);
 
@@ -1467,6 +1556,9 @@ public sealed class MatchService : IMatchService
                 TeamBGoals      = m.TeamBGoals,
                 LinkedPollId    = m.LinkedPollId,
                 ActualStartTime = m.ActualStartTime,
+                GameClockDurationSeconds = m.GameClockDurationSeconds,
+                GameClockElapsedSeconds = m.GameClockElapsedSeconds,
+                GameClockRunningSinceUtc = m.GameClockRunningSinceUtc,
             })
             .FirstOrDefaultAsync(ct);
 
@@ -1709,14 +1801,13 @@ public sealed class MatchService : IMatchService
                 && mp.Player!.Status == Status.Active
                 && mp.InviteResponse == InviteResponse.Accepted
                 && !mp.IsGoalkeeper
+                && !mp.DidNotPlay && !mp.Player.IsGoalkeeper
                 && (mp.Player.AttackRating == null
                     || mp.Player.DefenseRating == null
                     || mp.Player.OverallRating == null))
             .CountAsync(ct);
 
-        var finalizedMatchCount = await _context.Matches
-            .AsNoTracking()
-            .CountAsync(m => m.GroupId == groupId && m.Status == MatchStatus.Finalized, ct);
+        var finalizedMatchCount = await new ChampionshipStatsSource(_context).CountDrawGamesUpToThreeAsync(groupId, ct);
 
         dto.CanGenerateByProfile = missingProfileCount == 0;
         dto.ProfileGenerationBlockedReason = missingProfileCount == 0
@@ -1725,9 +1816,7 @@ public sealed class MatchService : IMatchService
                 ? "1 jogador de linha ainda não tem o perfil completo. Cadastre ataque, defesa e físico."
                 : $"{missingProfileCount} jogadores de linha ainda não têm o perfil completo. Cadastre ataque, defesa e físico.";
         dto.CanGenerateByAlgorithm = finalizedMatchCount >= 3;
-        dto.AlgorithmGenerationBlockedReason = finalizedMatchCount >= 3
-            ? null
-            : $"O algoritmo será liberado após 3 partidas finalizadas. Esta patota tem {finalizedMatchCount}.";
+        dto.AlgorithmGenerationBlockedReason = ChampionshipStatsSource.AlgorithmBlockedReason(finalizedMatchCount);
 
         return Result<MatchMatchMakingDto>.Ok(dto);
     }

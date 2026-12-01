@@ -17,6 +17,7 @@ public sealed class MultiTeamGenerationService
     private const double Epsilon = 1e-12;
 
     private readonly IPlayerStatsService _statsService;
+    internal IPlayerStatsService StatsService => _statsService;
 
     public MultiTeamGenerationService(IPlayerStatsService statsService)
     {

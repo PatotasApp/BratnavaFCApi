@@ -82,6 +82,9 @@ public class PlayerService : IPlayerService
                 player.SetDefenseRating(request.DefenseRating);
             if (request.OverallRating.HasValue)
                 player.SetOverallRating(request.OverallRating);
+            if (request.FootworkRating.HasValue) player.SetFootworkRating(request.FootworkRating);
+            if (request.ReflexRating.HasValue) player.SetReflexRating(request.ReflexRating);
+            if (request.PositioningRating.HasValue) player.SetPositioningRating(request.PositioningRating);
 
             _context.Players.Add(player);
             await _context.SaveChangesAsync(cancellationToken);
@@ -117,6 +120,9 @@ public class PlayerService : IPlayerService
             player.SetAttackRating(request.AttackRating);
             player.SetDefenseRating(request.DefenseRating);
             player.SetOverallRating(request.OverallRating);
+            if (request.UpdateGoalkeeperRatings || request.FootworkRating.HasValue) player.SetFootworkRating(request.FootworkRating);
+            if (request.UpdateGoalkeeperRatings || request.ReflexRating.HasValue) player.SetReflexRating(request.ReflexRating);
+            if (request.UpdateGoalkeeperRatings || request.PositioningRating.HasValue) player.SetPositioningRating(request.PositioningRating);
 
             if (request.Status == Status.Inactive && player.Status != Status.Inactive)
                 player.Inactivate();
@@ -501,6 +507,9 @@ public class PlayerService : IPlayerService
         player.OverallRating,
         player.User?.ProfilePhotoKey is { } photoKey
             ? _images.BuildPublicUrl(photoKey)
-            : null
+            : null,
+        player.FootworkRating,
+        player.ReflexRating,
+        player.PositioningRating
     );
 }

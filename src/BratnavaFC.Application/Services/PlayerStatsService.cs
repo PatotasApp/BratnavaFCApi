@@ -33,37 +33,48 @@ public sealed class PlayerStatsService : IPlayerStatsService
 
         var playerIds = players.Select(p => p.Id).ToHashSet();
 
-        // Only the last 20 finalized matches that include at least one of the players requested.
-        var matches = await LoadRecentFinalizedMatchesAsync(playerIds, cancellationToken);
+        var matches = await LoadRecentFinalizedMatchesAsync(players, cancellationToken);
 
         // Jogos de campeonato só entram no sorteio quando a regra do campeonato permite
         // (IncludeInTeamDraw, desligado por padrão), e pelo placar real de cada jogo.
-        var drawGames = await new ChampionshipStatsSource(_context).GetTeamDrawGamesAsync(playerIds, cancellationToken);
-        if (drawGames.Count > 0)
-            matches = matches.Concat(drawGames).OrderByDescending(m => m.PlayedAt).Take(20).ToList();
+        var drawGames = await new ChampionshipStatsSource(_context).GetTeamDrawGamesAsync(players, cancellationToken);
+        matches = matches.Concat(drawGames).DistinctBy(m => m.Id)
+            .OrderByDescending(m => m.PlayedAt).ThenBy(m => m.Id).ToList();
 
         // Carrega ratings diretamente do banco para garantir o valor mais atualizado
         var playerRatingMap = await _context.Players
             .AsNoTracking()
             .Where(p => playerIds.Contains(p.Id))
-            .Select(p => new { p.Id, p.GuestStarRating, p.AttackRating, p.DefenseRating, p.OverallRating })
+            .Select(p => new { p.Id, p.IsGoalkeeper, p.GuestStarRating, p.AttackRating, p.DefenseRating, p.OverallRating, p.FootworkRating, p.ReflexRating, p.PositioningRating })
             .ToDictionaryAsync(p => p.Id, p => p, cancellationToken);
 
         var perPlayer = InitializePlayerAccumulators(playerIds);
         var pairTotals = new Dictionary<PairKey, PairAccumulator>();
 
+        var requestedRoles = players.GroupBy(p => p.Id).ToDictionary(g => g.Key, g => g.First().IsGoalkeeper);
+        var roleCounts = playerIds.ToDictionary(id => id, _ => 0);
         foreach (var match in matches)
         {
-            ProcessMatchForBasicStats(match, playerIds, perPlayer, pairTotals);
+            var eligible = match.Players
+                .Where(mp => !mp.DidNotPlay && mp.Team is 1 or 2
+                    && requestedRoles.TryGetValue(mp.PlayerId, out var role)
+                    && mp.IsGoalkeeper == role && roleCounts[mp.PlayerId] < 20)
+                .Select(mp => mp.PlayerId).ToHashSet();
+            foreach (var id in eligible) roleCounts[id]++;
+            ProcessMatchForBasicStats(match, eligible, perPlayer, pairTotals);
         }
 
         // Pre-compute Bayesian WR for each player (used for W_base and synergy baseline)
         var winRateAdjById = perPlayer.ToDictionary(
             kv => kv.Key,
-            kv => BayesianWinRate(kv.Value.Wins, kv.Value.Ties, kv.Value.MatchesPlayed));
+            kv => BayesianWinRate(kv.Value.Wins, kv.Value.Ties, kv.Value.Wins + kv.Value.Ties + kv.Value.Losses));
 
         // Group-average goal contribution (null = no scoring data → neutral GoalContrib)
-        double? groupAvgGC = ComputeGroupAvgGC(perPlayer.Values);
+        var avgByRole = new Dictionary<bool, double?>
+        {
+            [false] = ComputeGroupAvgGC(players.Where(p => !p.IsGoalkeeper).Select(p => perPlayer[p.Id]).Where(a => a.MatchesPlayed >= 3)),
+            [true] = ComputeGroupAvgGC(players.Where(p => p.IsGoalkeeper).Select(p => perPlayer[p.Id]).Where(a => a.MatchesPlayed >= 3))
+        };
 
         var result = new List<PlayerStats>(players.Count);
 
@@ -72,6 +83,7 @@ public sealed class PlayerStatsService : IPlayerStatsService
         foreach (var pl in players)
         {
             var acc = perPlayer.TryGetValue(pl.Id, out var a) ? a : PlayerAccumulator.Empty;
+            var groupAvgGC = avgByRole[pl.IsGoalkeeper];
 
             double winRateAdj     = winRateAdjById.TryGetValue(pl.Id, out var wra) ? wra : BayesianWinRate(0, 0, 0);
             double goalContribNorm = (acc.MatchesPlayed == 0 || !groupAvgGC.HasValue)
@@ -83,23 +95,29 @@ public sealed class PlayerStatsService : IPlayerStatsService
             // como restrições dimensionais: distribui atacantes, defensores e jogadores
             // físicos de forma equilibrada entre os times.
             var dbRow = playerRatingMap.TryGetValue(pl.Id, out var row) ? row : null;
-            double? attackRatingNorm   = dbRow?.AttackRating.HasValue  == true ? dbRow.AttackRating.Value  / 10.0 : (double?)null;
-            double? defenseRatingNorm  = dbRow?.DefenseRating.HasValue == true ? dbRow.DefenseRating.Value / 10.0 : (double?)null;
-            double? physicalRatingNorm = dbRow?.OverallRating.HasValue == true ? dbRow.OverallRating.Value / 10.0 : (double?)null;
+            double? attackRatingNorm   = !pl.IsGoalkeeper && dbRow?.AttackRating.HasValue == true ? dbRow.AttackRating.Value / 10.0 : null;
+            double? defenseRatingNorm  = !pl.IsGoalkeeper && dbRow?.DefenseRating.HasValue == true ? dbRow.DefenseRating.Value / 10.0 : null;
+            double? physicalRatingNorm = !pl.IsGoalkeeper && dbRow?.OverallRating.HasValue == true ? dbRow.OverallRating.Value / 10.0 : null;
 
             // W_base: histórico de resultados + contribuição ofensiva
             double wBase = 0.70 * winRateAdj + 0.30 * goalContribNorm;
 
-            var synergy = BuildSynergyMap(pl.Id, winRateAdjById, players, pairTotals);
+            var synergy = acc.MatchesPlayed < minMatchesNonNeutral
+                ? new Dictionary<Guid, double>()
+                : BuildSynergyMap(pl.Id, winRateAdjById, players, pairTotals)
+                    .Where(kv => perPlayer[kv.Key].MatchesPlayed >= minMatchesNonNeutral)
+                    .ToDictionary(kv => kv.Key, kv => kv.Value);
 
             // ── NeutralOverride (jogadores com < 3 partidas) ─────────────────
             // Prioridade: OverallRating/10 > GuestStarRating > null
             double? neutralOverride = null;
             if (acc.MatchesPlayed < minMatchesNonNeutral)
             {
-                if (dbRow?.OverallRating.HasValue == true)
+                if (pl.IsGoalkeeper && dbRow?.FootworkRating.HasValue == true && dbRow.ReflexRating.HasValue && dbRow.PositioningRating.HasValue)
+                    neutralOverride = (dbRow.FootworkRating.Value + dbRow.ReflexRating.Value + dbRow.PositioningRating.Value) / 30.0;
+                else if (!pl.IsGoalkeeper && dbRow?.OverallRating.HasValue == true)
                     neutralOverride = dbRow.OverallRating.Value / 10.0;
-                else if (dbRow?.GuestStarRating.HasValue == true)
+                else if (dbRow?.GuestStarRating.HasValue == true && dbRow.IsGoalkeeper == pl.IsGoalkeeper)
                     neutralOverride = (dbRow.GuestStarRating.Value - 1) * 0.25;
             }
 
@@ -118,6 +136,11 @@ public sealed class PlayerStatsService : IPlayerStatsService
                 AttackRatingNorm   = attackRatingNorm,
                 DefenseRatingNorm  = defenseRatingNorm,
                 PhysicalRatingNorm = physicalRatingNorm,
+                FootworkRatingNorm = pl.IsGoalkeeper ? dbRow?.FootworkRating / 10.0 : null,
+                ReflexRatingNorm = pl.IsGoalkeeper ? dbRow?.ReflexRating / 10.0 : null,
+                PositioningRatingNorm = pl.IsGoalkeeper ? dbRow?.PositioningRating / 10.0 : null,
+                RoleMatchesPlayed = acc.MatchesPlayed,
+                IsPlayingAlternateRole = dbRow != null && dbRow.IsGoalkeeper != pl.IsGoalkeeper,
             });
         }
 
@@ -519,14 +542,26 @@ public sealed class PlayerStatsService : IPlayerStatsService
     /// ordered newest first. Used by <see cref="EnrichPlayersAsync"/> to keep the stat window
     /// recent and to bound query cost regardless of total match history.
     /// </summary>
-    private Task<List<MatchEntity>> LoadRecentFinalizedMatchesAsync(HashSet<Guid> playerIds, CancellationToken cancellationToken)
+    private async Task<List<MatchEntity>> LoadRecentFinalizedMatchesAsync(List<PlayerRequestDto> players, CancellationToken cancellationToken)
     {
-        return _context.Matches
+        var goalkeeperIds = players.Where(p => p.IsGoalkeeper).Select(p => p.Id).ToArray();
+        var fieldIds = players.Where(p => !p.IsGoalkeeper).Select(p => p.Id).ToArray();
+        var windows = await _context.Players.AsNoTracking()
+            .Where(p => goalkeeperIds.Contains(p.Id) || fieldIds.Contains(p.Id))
+            .Select(p => new
+            {
+                MatchIds = p.MatchPlayers
+                    .Where(mp => !mp.DidNotPlay && (mp.Team == 1 || mp.Team == 2)
+                        && ((goalkeeperIds.Contains(p.Id) && mp.IsGoalkeeper) || (fieldIds.Contains(p.Id) && !mp.IsGoalkeeper))
+                        && mp.Match != null && mp.Match.Status == MatchStatus.Finalized && mp.Match.ChampionshipId == null)
+                    .OrderByDescending(mp => mp.Match!.PlayedAt).ThenBy(mp => mp.MatchId)
+                    .Select(mp => mp.MatchId).Take(20).ToList()
+            }).ToListAsync(cancellationToken);
+        var ids = windows.SelectMany(w => w.MatchIds).ToHashSet();
+        return await _context.Matches
             .AsNoTracking()
-            .Where(m => m.Status == MatchStatus.Finalized
-                     && m.Players.Any(mp => playerIds.Contains(mp.PlayerId)))
+            .Where(m => ids.Contains(m.Id))
             .OrderByDescending(m => m.PlayedAt)
-            .Take(20)
             .Include(m => m.Players)
             .Include(m => m.Goals)
             .ToListAsync(cancellationToken);
@@ -609,9 +644,11 @@ public sealed class PlayerStatsService : IPlayerStatsService
             }
         }
 
-        bool isTieBasic = outcome.HasScore && outcome.IsTie;
-        AddTeamSynergy(teamA.Select(p => p.PlayerId), outcome.HasScore && !outcome.IsTie && outcome.WinningTeam == MatchWinningTeam.TeamA, isTieBasic, pairTotals);
-        AddTeamSynergy(teamB.Select(p => p.PlayerId), outcome.HasScore && !outcome.IsTie && outcome.WinningTeam == MatchWinningTeam.TeamB, isTieBasic, pairTotals);
+        if (outcome.HasScore)
+        {
+            AddTeamSynergy(teamA.Select(p => p.PlayerId), !outcome.IsTie && outcome.WinningTeam == MatchWinningTeam.TeamA, outcome.IsTie, pairTotals);
+            AddTeamSynergy(teamB.Select(p => p.PlayerId), !outcome.IsTie && outcome.WinningTeam == MatchWinningTeam.TeamB, outcome.IsTie, pairTotals);
+        }
     }
 
     private static void ProcessUnitForVisual(

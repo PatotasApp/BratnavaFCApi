@@ -8,5 +8,5 @@ public sealed record ParticipationActionHistoryDto(
     string PlayerName,
     string Action,
     string? Details,
-    DateTime OccurredAt,
+    DateTimeOffset OccurredAt,
     bool PerformedByAdmin);

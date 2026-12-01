@@ -7,6 +7,15 @@ namespace BranavaFC.Tests;
 
 internal static class TestHelpers
 {
+    public static void AddDrawHistory(BratnavaFC.Infrastructure.Data.AppDbContext db, Guid groupId)
+    {
+        for (int i = 1; i <= 3; i++)
+        {
+            var match = new BratnavaFC.Domain.Entities.MatchEntity(groupId, DateTime.UtcNow.AddDays(-i), "Jogo anterior");
+            db.Matches.Add(match);
+            db.Entry(match).Property(m => m.Status).CurrentValue = BratnavaFC.Domain.Enums.MatchStatus.Finalized;
+        }
+    }
     // ----------------------------------------------------------------
     // Player builders
     // ----------------------------------------------------------------
@@ -48,6 +57,7 @@ internal static class TestHelpers
             Wins = wins,
             Ties = ties,
             Losses = losses,
+            RoleMatchesPlayed = wins + ties + losses,
             WinRate = (wins + ties + losses) == 0
                 ? 0.0
                 : wins / (double)(wins + ties + losses),
@@ -96,6 +106,7 @@ internal static class TestHelpers
             Wins              = wins,
             Ties              = ties,
             Losses            = losses,
+            RoleMatchesPlayed = wins + ties + losses,
             WinRate           = (wins + ties + losses) == 0
                                     ? 0.0
                                     : wins / (double)(wins + ties + losses),

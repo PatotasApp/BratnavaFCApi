@@ -37,7 +37,11 @@ public sealed record ChampionshipDrawOptionDto(
     List<DefineTeamDto> Teams,
     List<Guid> UnassignedPlayerIds,
     List<double> TeamStrengths,
-    double StrengthDifference);
+    double StrengthDifference,
+    int? ParticipantsWithRoleHistory = null,
+    int? ParticipantsWithRoleRatings = null,
+    int? ParticipantsEvaluated = null,
+    bool? SearchLimited = null);
 
 public sealed record ChampionshipDrawOptionsDto(List<ChampionshipDrawOptionDto> Options);
 

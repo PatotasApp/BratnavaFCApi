@@ -1,4 +1,5 @@
 using BratnavaFC.Domain.Championships;
+using BratnavaFC.Domain.Dtos;
 using BratnavaFC.Domain.Entities;
 using BratnavaFC.Domain.Enums;
 using BratnavaFC.Infrastructure.Data;
@@ -78,10 +79,13 @@ public sealed class ChampionshipStatsSource
     }
 
     /// <summary>Jogos que entram no sorteio de times: só de campeonatos com IncludeInTeamDraw.</summary>
-    public async Task<List<MatchEntity>> GetTeamDrawGamesAsync(HashSet<Guid> playerIds, CancellationToken ct)
+    public async Task<List<MatchEntity>> GetTeamDrawGamesAsync(List<PlayerRequestDto> players, CancellationToken ct)
     {
+        var playerIds = players.Select(p => p.Id).ToArray();
+        var groupIds = await _db.Players.AsNoTracking().Where(p => playerIds.Contains(p.Id))
+            .Select(p => p.GroupId).Distinct().ToListAsync(ct);
         var championshipIds = await _db.Championships.AsNoTracking()
-            .Where(c => c.Status == ChampionshipStatus.Finalized)
+            .Where(c => groupIds.Contains(c.GroupId) && c.Status == ChampionshipStatus.Finalized)
             .Select(c => new { c.Id, c.RulesJson })
             .ToListAsync(ct);
 
@@ -91,10 +95,22 @@ public sealed class ChampionshipStatsSource
             .ToList();
         if (included.Count == 0) return [];
 
-        return await FinishedGamesQuery()
-            .Where(m => included.Contains(m.ChampionshipId!.Value)
-                        && m.Players.Any(mp => playerIds.Contains(mp.PlayerId)))
-            .ToListAsync(ct);
+        var goalkeeperIds = players.Where(p => p.IsGoalkeeper).Select(p => p.Id).ToArray();
+        var fieldIds = players.Where(p => !p.IsGoalkeeper).Select(p => p.Id).ToArray();
+        var windows = await _db.Players.IgnoreQueryFilters().AsNoTracking()
+            .Where(p => goalkeeperIds.Contains(p.Id) || fieldIds.Contains(p.Id))
+            .Select(p => new
+            {
+                MatchIds = p.MatchPlayers
+                    .Where(mp => !mp.DidNotPlay && (mp.Team == 1 || mp.Team == 2)
+                        && ((goalkeeperIds.Contains(p.Id) && mp.IsGoalkeeper) || (fieldIds.Contains(p.Id) && !mp.IsGoalkeeper))
+                        && mp.Match != null && mp.Match.Status == MatchStatus.Finalized && mp.Match.ChampionshipId != null
+                        && included.Contains(mp.Match.ChampionshipId.Value))
+                    .OrderByDescending(mp => mp.Match!.PlayedAt).ThenBy(mp => mp.MatchId)
+                    .Select(mp => mp.MatchId).Take(20).ToList()
+            }).ToListAsync(ct);
+        var ids = windows.SelectMany(w => w.MatchIds).ToHashSet();
+        return await FinishedGamesQuery().Where(m => ids.Contains(m.Id)).ToListAsync(ct);
     }
 
     /// <summary>
@@ -123,6 +139,22 @@ public sealed class ChampionshipStatsSource
             .Select(m => m.Id)
             .ToListAsync(ct);
     }
+
+    public async Task<int> CountDrawGamesUpToThreeAsync(Guid groupId, CancellationToken ct)
+    {
+        var common = await _db.Matches.Where(m => m.GroupId == groupId && m.Status == MatchStatus.Finalized)
+            .Take(3).CountAsync(ct);
+        if (common == 3) return common;
+        var tournaments = await _db.Championships.Where(c => c.GroupId == groupId && c.Status == ChampionshipStatus.Finalized)
+            .Select(c => new { c.Id, c.RulesJson }).ToListAsync(ct);
+        var included = tournaments.Where(c => RulesOf(c.RulesJson).IncludeInTeamDraw).Select(c => c.Id).ToArray();
+        if (included.Length == 0) return common;
+        return common + await FinishedGamesQuery().Where(m => included.Contains(m.ChampionshipId!.Value))
+            .Take(3 - common).CountAsync(ct);
+    }
+
+    public static string? AlgorithmBlockedReason(int count) => count >= 3 ? null
+        : $"O algoritmo será liberado após 3 partidas finalizadas que contam para o sorteio. Esta patota tem {count}.";
 
     private IQueryable<MatchEntity> FinishedGamesQuery() => _db.Matches.IgnoreQueryFilters().AsNoTracking()
         .Where(m => m.ChampionshipId != null && m.Status == MatchStatus.Finalized)

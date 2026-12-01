@@ -24,6 +24,13 @@ public class MatchEntity : BaseEntity
     public DateTime PlayedAt { get; private set; }
     public int? TeamAGoals { get; private set; }
     public int? TeamBGoals { get; private set; }
+    /// <summary>
+    /// Gols registrados pelos botões rápidos, sem autor. Ficam separados dos
+    /// gols detalhados para que as duas formas possam ser usadas na mesma partida
+    /// sem um recálculo apagar o que já foi marcado.
+    /// </summary>
+    public int QuickTeamAGoals { get; private set; }
+    public int QuickTeamBGoals { get; private set; }
     public string PlaceName { get; private set; } = string.Empty;
     public string? PlaceAddress { get; private set; }
     public double? PlaceLatitude { get; private set; }
@@ -186,6 +193,59 @@ public class MatchEntity : BaseEntity
     /// <summary>Momento real em que a partida foi iniciada (UTC). Null para partidas antigas.</summary>
     public DateTime? ActualStartTime { get; private set; }
 
+    /// <summary>Estado persistido do cronometro compartilhado da partida.</summary>
+    public int GameClockDurationSeconds { get; private set; } = 60 * 60;
+    public int GameClockElapsedSeconds { get; private set; }
+    public DateTime? GameClockRunningSinceUtc { get; private set; }
+
+    public int GetGameClockElapsedSeconds(DateTime utcNow)
+    {
+        var elapsed = GameClockElapsedSeconds;
+        if (GameClockRunningSinceUtc.HasValue)
+        {
+            var runningSince = DateTime.SpecifyKind(GameClockRunningSinceUtc.Value, DateTimeKind.Utc);
+            var now = DateTime.SpecifyKind(utcNow, DateTimeKind.Utc);
+            elapsed += Math.Max(0, (int)(now - runningSince).TotalSeconds);
+        }
+
+        return Math.Clamp(elapsed, 0, GameClockDurationSeconds);
+    }
+
+    public void PlayGameClock(DateTime utcNow)
+    {
+        EnsureStatus(MatchStatus.Started, "O cronometro so pode ser iniciado durante a partida.");
+        if (GameClockRunningSinceUtc.HasValue || GameClockElapsedSeconds >= GameClockDurationSeconds) return;
+        GameClockRunningSinceUtc = DateTime.SpecifyKind(utcNow, DateTimeKind.Utc);
+    }
+
+    public void PauseGameClock(DateTime utcNow)
+    {
+        EnsureStatus(MatchStatus.Started, "O cronometro so pode ser pausado durante a partida.");
+        GameClockElapsedSeconds = GetGameClockElapsedSeconds(utcNow);
+        GameClockRunningSinceUtc = null;
+    }
+
+    public void ResetGameClock()
+    {
+        EnsureStatus(MatchStatus.Started, "O cronometro so pode ser zerado durante a partida.");
+        GameClockElapsedSeconds = 0;
+        GameClockRunningSinceUtc = null;
+    }
+
+    public void SetGameClock(int durationSeconds, int elapsedSeconds, DateTime utcNow)
+    {
+        EnsureStatus(MatchStatus.Started, "O cronometro so pode ser alterado durante a partida.");
+        if (durationSeconds is < 60 or > 24 * 60 * 60)
+            throw new InvalidOperationException("A duracao deve ficar entre 1 minuto e 24 horas.");
+
+        var wasRunning = GameClockRunningSinceUtc.HasValue;
+        GameClockDurationSeconds = durationSeconds;
+        GameClockElapsedSeconds = Math.Clamp(elapsedSeconds, 0, durationSeconds);
+        GameClockRunningSinceUtc = wasRunning && GameClockElapsedSeconds < durationSeconds
+            ? DateTime.SpecifyKind(utcNow, DateTimeKind.Utc)
+            : null;
+    }
+
     public void Start()
     {
         EnsureStatus(MatchStatus.MatchMaking, "A partida so pode ser iniciada se estiver em MatchMaking.");
@@ -203,6 +263,8 @@ public class MatchEntity : BaseEntity
     public void End()
     {
         EnsureStatus(MatchStatus.Started, "A partida so pode ser encerrada se estiver em Started.");
+        GameClockElapsedSeconds = GetGameClockElapsedSeconds(DateTime.UtcNow);
+        GameClockRunningSinceUtc = null;
         Status = MatchStatus.Ended;
     }
 
@@ -233,15 +295,15 @@ public class MatchEntity : BaseEntity
 
         if (type == Domain.Enums.MatchEventType.GolTimeA)
         {
-            TeamAGoals = (TeamAGoals ?? 0) + 1;
-            TeamBGoals ??= 0;
+            QuickTeamAGoals++;
+            RecalculateScoreFromGoals();
             return;
         }
 
         if (type == Domain.Enums.MatchEventType.GolTimeB)
         {
-            TeamBGoals = (TeamBGoals ?? 0) + 1;
-            TeamAGoals ??= 0;
+            QuickTeamBGoals++;
+            RecalculateScoreFromGoals();
         }
     }
 
@@ -641,8 +703,8 @@ public class MatchEntity : BaseEntity
 
     private void RecalculateScoreFromGoals()
     {
-        var countA = 0;
-        var countB = 0;
+        var countA = QuickTeamAGoals;
+        var countB = QuickTeamBGoals;
 
         var teamByMatchPlayerId = Players.ToDictionary(p => p.Id, p => p.Team);
 

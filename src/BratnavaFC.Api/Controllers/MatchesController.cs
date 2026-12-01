@@ -288,13 +288,16 @@ public class MatchesController : GroupAuthorizedController
             .FirstOrDefaultAsync(ct);
         if (player is null) return NotFound();
 
-        var history = await _db.ParticipationActionHistory.AsNoTracking()
+        var rows = await _db.ParticipationActionHistory.AsNoTracking()
             .Where(h => h.GroupId == groupId && h.SubjectType == "match" && h.SubjectId == matchId && h.PlayerId == playerId)
             .OrderByDescending(h => h.CreateDate)
-            .Select(h => new ParticipationActionHistoryDto(h.Id, h.SubjectType, h.SubjectId, h.PlayerId,
-                player.Name, h.Action, h.Details, h.CreateDate,
-                h.PerformedByAdmin))
             .ToListAsync(ct);
+
+        var history = rows.Select(h => new ParticipationActionHistoryDto(
+            h.Id, h.SubjectType, h.SubjectId, h.PlayerId, player.Name,
+            h.Action, h.Details,
+            new DateTimeOffset(DateTime.SpecifyKind(h.CreateDate, DateTimeKind.Utc)),
+            h.PerformedByAdmin));
 
         return Ok(history);
     }
@@ -324,6 +327,55 @@ public class MatchesController : GroupAuthorizedController
             await _service.EndMatchAsync(groupId, matchId, cancellationToken);
             await _realtime.MatchChangedAsync(groupId, matchId, "match.ended", cancellationToken);
             return NoContent();
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    [HttpPut("group/{groupId:guid}/{matchId:guid}/clock")]
+    public async Task<IActionResult> UpdateClockAsync(
+        Guid groupId,
+        Guid matchId,
+        [FromBody] UpdateMatchClockDto dto,
+        CancellationToken cancellationToken)
+    {
+        if (!await IsGroupAdminAsync(groupId, _db, cancellationToken)) return Forbid();
+
+        var match = await _db.Matches
+            .FirstOrDefaultAsync(m => m.GroupId == groupId && m.Id == matchId, cancellationToken);
+        if (match is null) return NotFound();
+
+        try
+        {
+            var now = DateTime.UtcNow;
+            switch (dto.Action.Trim().ToLowerInvariant())
+            {
+                case "play":
+                    match.PlayGameClock(now);
+                    break;
+                case "pause":
+                    match.PauseGameClock(now);
+                    break;
+                case "reset":
+                    match.ResetGameClock();
+                    break;
+                case "set":
+                    if (!dto.DurationSeconds.HasValue || !dto.ElapsedSeconds.HasValue)
+                        return BadRequest(new { error = "Duracao e tempo decorrido sao obrigatorios." });
+                    match.SetGameClock(dto.DurationSeconds.Value, dto.ElapsedSeconds.Value, now);
+                    break;
+                default:
+                    return BadRequest(new { error = "Acao de cronometro invalida." });
+            }
+
+            await _db.SaveChangesAsync(cancellationToken);
+            await _realtime.MatchChangedAsync(groupId, matchId, "match.clock.changed", cancellationToken);
+            return Ok(new MatchClockDto(
+                match.GameClockDurationSeconds,
+                match.GetGameClockElapsedSeconds(now),
+                match.GameClockRunningSinceUtc));
         }
         catch (InvalidOperationException ex)
         {
@@ -819,7 +871,9 @@ public class MatchesController : GroupAuthorizedController
         if (!await IsGroupAdminAsync(groupId, _db, cancellationToken)) return Forbid();
         try
         {
-            await _service.SetPlayerRoleAsync(groupId, matchId, matchPlayerId, dto, cancellationToken);
+            var result = await _service.SetPlayerRoleAsync(groupId, matchId, matchPlayerId, dto, cancellationToken);
+            if (!result.Success)
+                return result.Status == ResultStatus.NotFound ? NotFound(new { error = result.Error }) : BadRequest(new { error = result.Error });
             await _realtime.MatchChangedAsync(groupId, matchId, "match.player.role.changed", cancellationToken);
             return NoContent();
         }

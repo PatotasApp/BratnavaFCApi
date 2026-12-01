@@ -1190,6 +1190,9 @@ namespace BratnavaFC.Infrastructure.Migrations
                     b.Property<string>("PlayerIcon")
                         .HasColumnType("text");
 
+                    b.Property<bool>("PrioritizeGoalkeepers")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("PublicPageEnabled")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -1543,6 +1546,15 @@ namespace BratnavaFC.Infrastructure.Migrations
                     b.Property<DateTime>("CreateDate")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("GameClockDurationSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("GameClockElapsedSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("GameClockRunningSinceUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("GroupId")
                         .HasColumnType("uuid");
 
@@ -1565,6 +1577,12 @@ namespace BratnavaFC.Infrastructure.Migrations
 
                     b.Property<DateTime>("PlayedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("QuickTeamAGoals")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("QuickTeamBGoals")
+                        .HasColumnType("integer");
 
                     b.Property<short>("Status")
                         .ValueGeneratedOnAdd()
@@ -1832,6 +1850,9 @@ namespace BratnavaFC.Infrastructure.Migrations
                     b.Property<int?>("DefenseRating")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("FootworkRating")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("GroupId")
                         .HasColumnType("uuid");
 
@@ -1860,6 +1881,12 @@ namespace BratnavaFC.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.Property<int?>("OverallRating")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("PositioningRating")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ReflexRating")
                         .HasColumnType("integer");
 
                     b.Property<decimal>("SkillPoints")

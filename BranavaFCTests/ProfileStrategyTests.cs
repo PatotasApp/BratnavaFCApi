@@ -353,13 +353,12 @@ public class ProfileStrategyTests
         result.Options.Should().NotBeEmpty();
 
         var best = result.Options.First();
-        var physDiffBest = Math.Abs(best.TeamAWeight - best.TeamBWeight);
+        var bestScore = best.Score;
 
         foreach (var opt in result.Options.Skip(1))
         {
-            var physDiffOther = Math.Abs(opt.TeamAWeight - opt.TeamBWeight);
-            physDiffBest.Should().BeLessThanOrEqualTo(physDiffOther,
-                "a primeira opção deve ter o menor PhysicalDiff");
+            bestScore.Should().BeLessThanOrEqualTo(opt.Score,
+                "a primeira opção deve equilibrar o conjunto de atributos");
         }
     }
 
@@ -445,13 +444,9 @@ public class ProfileStrategyTests
             var physSumB = opt.TeamB.Sum(p =>
                 p.PhysicalRatingNorm ?? 0.0);
 
-            opt.TeamAWeight.Should().BeApproximately(physSumA, 1e-9,
-                "TeamAWeight deve ser a soma do físico do Time A");
-            opt.TeamBWeight.Should().BeApproximately(physSumB, 1e-9,
-                "TeamBWeight deve ser a soma do físico do Time B");
-            opt.BalanceDiff.Should().BeApproximately(
-                Math.Abs(physSumA - physSumB), 1e-9,
-                "BalanceDiff deve ser |PhysicalSumA - PhysicalSumB|");
+            opt.PhysicalDiff.Should().HaveValue().And.BeApproximately(Math.Abs(physSumA - physSumB), 1e-9);
+            opt.BalanceDiff.Should().BeApproximately(Math.Abs(opt.TeamAWeight - opt.TeamBWeight), 1e-9);
+            opt.Score.Should().BeGreaterThanOrEqualTo(0);
         }
     }
 }

@@ -136,6 +136,7 @@ public sealed class CampeonatoCoresTests : IClassFixture<CampeonatoPostgresFixtu
         var group = new GroupEntity("Bratnava FC", null, Guid.NewGuid());
         var other = new GroupEntity("Outra patota", null, Guid.NewGuid());
         db.Groups.AddRange(group, other);
+        TestHelpers.AddDrawHistory(db, group.Id);
 
         string[] hex = ["#0000FF", "#FF0000", "#00FF00", "#FFFF00", "#000000", "#FFFFFF"];
         for (var i = 0; i < activeColors; i++)

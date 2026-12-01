@@ -42,6 +42,7 @@ public sealed class GroupSettingsService : IGroupSettingsService
                 GroupCity = groupCity,
                 MinPlayers = 5,
                 MaxPlayers = 6,
+                PrioritizeGoalkeepers = false,
                 DefaultPlaceName = null,
                 DefaultDayOfWeek = null,
                 DefaultDaysOfWeek = new(),
@@ -104,6 +105,8 @@ public sealed class GroupSettingsService : IGroupSettingsService
             entity.SetDefaultDaysOfWeek(ResolveDefaultDays(dto));
             if (dto.HasStructuredLocation)
                 entity.SetDefaultLocation(dto.DefaultPlaceAddress, dto.DefaultPlaceLatitude, dto.DefaultPlaceLongitude);
+            if (dto.PrioritizeGoalkeepers.HasValue)
+                entity.SetPrioritizeGoalkeepers(dto.PrioritizeGoalkeepers.Value);
 
             entity.SetIcons(dto.GoalIcon, dto.GoalkeeperIcon, dto.AssistIcon, dto.OwnGoalIcon, dto.MvpIcon, dto.PlayerIcon, dto.Rank1Icon, dto.Rank2Icon, dto.Rank3Icon);
             entity.SetMonthlyFee(dto.MonthlyFee);
@@ -135,6 +138,8 @@ public sealed class GroupSettingsService : IGroupSettingsService
             entity.SetDefaultDaysOfWeek(ResolveDefaultDays(dto));
             if (dto.HasStructuredLocation)
                 entity.SetDefaultLocation(dto.DefaultPlaceAddress, dto.DefaultPlaceLatitude, dto.DefaultPlaceLongitude);
+            if (dto.PrioritizeGoalkeepers.HasValue)
+                entity.SetPrioritizeGoalkeepers(dto.PrioritizeGoalkeepers.Value);
             entity.SetIcons(dto.GoalIcon, dto.GoalkeeperIcon, dto.AssistIcon, dto.OwnGoalIcon, dto.MvpIcon, dto.PlayerIcon, dto.Rank1Icon, dto.Rank2Icon, dto.Rank3Icon);
             entity.SetMonthlyFee(dto.MonthlyFee);
             entity.SetGoalkeeperMonthlyFee(dto.GoalkeeperMonthlyFee);
@@ -174,6 +179,8 @@ public sealed class GroupSettingsService : IGroupSettingsService
             existing.SetDefaultDaysOfWeek(ResolveDefaultDays(dto));
             if (dto.HasStructuredLocation)
                 existing.SetDefaultLocation(dto.DefaultPlaceAddress, dto.DefaultPlaceLatitude, dto.DefaultPlaceLongitude);
+            if (dto.PrioritizeGoalkeepers.HasValue)
+                existing.SetPrioritizeGoalkeepers(dto.PrioritizeGoalkeepers.Value);
             existing.SetIcons(dto.GoalIcon, dto.GoalkeeperIcon, dto.AssistIcon, dto.OwnGoalIcon, dto.MvpIcon, dto.PlayerIcon, dto.Rank1Icon, dto.Rank2Icon, dto.Rank3Icon);
             existing.SetMonthlyFee(dto.MonthlyFee);
             existing.SetGoalkeeperMonthlyFee(dto.GoalkeeperMonthlyFee);
@@ -209,6 +216,7 @@ public sealed class GroupSettingsService : IGroupSettingsService
         GroupCity = groupCity,
         MinPlayers = e.MinPlayers,
         MaxPlayers = e.MaxPlayers,
+        PrioritizeGoalkeepers = e.PrioritizeGoalkeepers,
         DefaultPlaceName = e.DefaultPlaceName,
         DefaultPlaceAddress = e.DefaultPlaceAddress,
         DefaultPlaceLatitude = e.DefaultPlaceLatitude,

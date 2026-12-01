@@ -9,6 +9,7 @@ public sealed class GroupSettingsDto
 
     public int MinPlayers { get; init; }
     public int MaxPlayers { get; init; }
+    public bool PrioritizeGoalkeepers { get; init; }
 
     public string? DefaultPlaceName { get; init; }
     public string? DefaultPlaceAddress { get; init; }

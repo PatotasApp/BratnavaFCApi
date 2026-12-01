@@ -1,4 +1,5 @@
 using BratnavaFC.Application.Abstractions;
+using BratnavaFC.Application.Statistics;
 using BratnavaFC.Application.TeamGeneration.Championship;
 using BratnavaFC.Application.TeamGeneration.MultiTeam;
 using BratnavaFC.Domain.Championships;
@@ -7,6 +8,7 @@ using BratnavaFC.Domain.Dtos;
 using BratnavaFC.Domain.Dtos.Championships;
 using BratnavaFC.Domain.Entities;
 using BratnavaFC.Domain.Enums;
+using BratnavaFC.Domain.Models;
 using BratnavaFC.Infrastructure.Cloudflare;
 using BratnavaFC.Infrastructure.Data;
 using BratnavaFC.Infrastructure.Redis;
@@ -25,10 +27,9 @@ namespace BratnavaFC.Application.Services;
 public sealed class ChampionshipService : IChampionshipService
 {
     private readonly AppDbContext _db;
-    private readonly MultiTeamGenerationService _multiTeamGeneration;
     private readonly IConquistaProjectionService? _projection;
     private readonly IMatchEventPublisher? _eventPublisher;
-    private readonly ChampionshipTeamDrawService? _teamDraw;
+    private readonly ChampionshipTeamDrawService _teamDraw;
     private readonly IReplayUrlService? _replayUrls;
 
     public ChampionshipService(
@@ -39,10 +40,10 @@ public sealed class ChampionshipService : IChampionshipService
         ChampionshipTeamDrawService? teamDraw = null,
         IReplayUrlService? replayUrls = null)
     {
-        _teamDraw = teamDraw;
+        ArgumentNullException.ThrowIfNull(multiTeamGeneration);
+        _teamDraw = teamDraw ?? new ChampionshipTeamDrawService(multiTeamGeneration.StatsService);
         _replayUrls = replayUrls;
         _db = db;
-        _multiTeamGeneration = multiTeamGeneration ?? throw new ArgumentNullException(nameof(multiTeamGeneration));
         _projection = projection;
         _eventPublisher = eventPublisher;
     }
@@ -286,19 +287,18 @@ public sealed class ChampionshipService : IChampionshipService
                 participant.IsGoalkeeper,
                 participant.Player.GuestStarRating))
             .ToList();
-        var goalkeeperIds = confirmed
-            .Where(participant => participant.IsGoalkeeper)
-            .Select(participant => participant.PlayerId)
-            .ToList();
-        var draw = await _multiTeamGeneration.GenerateAsync(
-            players, teamCount, MultiTeamStrategy.Balanced, goalkeeperIds, ct: ct);
+        if (players.Count(p => p.IsGoalkeeper) > teamCount)
+            return Result<DefineTeamsDto>.Fail("Há mais goleiros do que times. Ajuste as funções antes de sortear.");
+        var reason = ChampionshipStatsSource.AlgorithmBlockedReason(await new ChampionshipStatsSource(_db).CountDrawGamesUpToThreeAsync(groupId, ct));
+        if (reason is not null) return Result<DefineTeamsDto>.Fail(reason);
+        var draw = await _teamDraw.GenerateAsync(players, teamCount, StrategyType.Algorithm, true, 1, ct);
         if (!draw.Success)
         {
             return Result<DefineTeamsDto>.Fail(
                 draw.Error ?? "Nao foi possivel sortear os times.", draw.Status, draw.Errors);
         }
 
-        var option = draw.Data?.Options.FirstOrDefault();
+        var option = draw.Data?.FirstOrDefault();
         if (option is null)
             return Result<DefineTeamsDto>.Fail("Nao foi possivel montar uma opcao de times.");
 
@@ -396,8 +396,6 @@ public sealed class ChampionshipService : IChampionshipService
     public async Task<Result<ChampionshipDrawOptionsDto>> DrawTeamOptionsAsync(
         Guid groupId, Guid championshipId, ChampionshipDrawRequestDto dto, CancellationToken ct)
     {
-        if (_teamDraw is null)
-            return Result<ChampionshipDrawOptionsDto>.Fail("Sorteio indisponivel.");
         var championship = await LoadAsync(groupId, championshipId, tracking: false, ct);
         if (championship is null) return NotFound<ChampionshipDrawOptionsDto>();
         if (championship.Status is not (ChampionshipStatus.Acceptation or ChampionshipStatus.TeamDraw))
@@ -432,6 +430,11 @@ public sealed class ChampionshipService : IChampionshipService
                 colors.Add(null);
         }
 
+        if (dto.StrategyType == StrategyType.Algorithm)
+        {
+            var reason = ChampionshipStatsSource.AlgorithmBlockedReason(await new ChampionshipStatsSource(_db).CountDrawGamesUpToThreeAsync(groupId, ct));
+            if (reason is not null) return Result<ChampionshipDrawOptionsDto>.Fail(reason);
+        }
         var draw = await _teamDraw.GenerateAsync(
             confirmed, dto.TeamCount, dto.StrategyType, dto.IncludeGoalkeepers, dto.OptionsCount, ct);
         if (!draw.Success)
@@ -445,7 +448,8 @@ public sealed class ChampionshipService : IChampionshipService
                 team.GoalkeeperPlayerId)).ToList(),
             option.UnassignedPlayerIds.ToList(),
             option.Teams.Select(t => t.Strength).ToList(),
-            option.StrengthDifference)).ToList();
+            option.StrengthDifference, option.Coverage?.WithHistory, option.Coverage?.WithRatings,
+            option.Coverage?.Total, option.SearchLimited)).ToList();
 
         return Result<ChampionshipDrawOptionsDto>.Ok(
             new ChampionshipDrawOptionsDto(options),

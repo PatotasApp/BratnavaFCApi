@@ -125,6 +125,21 @@ public class PlayerEntity : InactivatableEntity
     /// <summary>Avaliação geral avaliada pelo admin (0–10). Tem peso maior no W_base.</summary>
     public int? OverallRating { get; private set; }
 
+    public int? FootworkRating { get; private set; }
+    public int? ReflexRating { get; private set; }
+    public int? PositioningRating { get; private set; }
+
+    public void SetFootworkRating(int? rating) => FootworkRating = ValidateGoalkeeperRating(rating);
+    public void SetReflexRating(int? rating) => ReflexRating = ValidateGoalkeeperRating(rating);
+    public void SetPositioningRating(int? rating) => PositioningRating = ValidateGoalkeeperRating(rating);
+
+    private static int? ValidateGoalkeeperRating(int? rating)
+    {
+        if (rating is < 0 or > 10)
+            throw new InvalidOperationException("A nota deve estar entre 0 e 10.");
+        return rating;
+    }
+
     public void SetAttackRating(int? rating)
     {
         if (rating.HasValue && (rating.Value < 0 || rating.Value > 10))

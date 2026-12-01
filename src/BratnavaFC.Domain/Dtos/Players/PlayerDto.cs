@@ -15,4 +15,7 @@ public sealed record PlayerDto(
     int? AttackRating,
     int? DefenseRating,
     int? OverallRating,
-    string? PhotoUrl);
+    string? PhotoUrl,
+    int? FootworkRating = null,
+    int? ReflexRating = null,
+    int? PositioningRating = null);

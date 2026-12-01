@@ -134,6 +134,14 @@ public sealed class MultiTeamGenerationChampionshipIntegrationTests : IClassFixt
         foreach (PlayerEntity player in players)
             Ok(await service.RespondInviteAsync(group.Id, championshipId, player.Id, true, CancellationToken.None));
 
+        (await service.DrawTeamsAsync(group.Id, championshipId, 3, CancellationToken.None))
+            .Error.Should().Contain("mais goleiros");
+        foreach (var additionalKeeper in players.Skip(3).Take(2))
+            Ok(await service.SetPlayerGoalkeeperAsync(group.Id, championshipId, additionalKeeper.Id, false, CancellationToken.None));
+        (await service.DrawTeamsAsync(group.Id, championshipId, 3, CancellationToken.None))
+            .Error.Should().Contain("3 partidas");
+        TestHelpers.AddDrawHistory(db, group.Id);
+        await db.SaveChangesAsync();
         Result<DefineTeamsDto> result = await service.DrawTeamsAsync(
             group.Id, championshipId, 3, CancellationToken.None);
 

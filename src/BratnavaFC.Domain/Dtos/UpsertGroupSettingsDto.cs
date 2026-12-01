@@ -6,6 +6,7 @@ public sealed class UpsertGroupSettingsDto
 {
     public int MinPlayers { get; set; }
     public int MaxPlayers { get; set; }
+    public bool? PrioritizeGoalkeepers { get; set; }
     public string? DefaultPlaceName { get; set; }
     private string? _defaultPlaceAddress;
     private double? _defaultPlaceLatitude;

@@ -205,14 +205,17 @@ public sealed class PollsController : GroupAuthorizedController
             .FirstOrDefaultAsync(ct);
         if (player is null) return NotFound();
 
-        var history = await _db.ParticipationActionHistory.AsNoTracking()
+        var rows = await _db.ParticipationActionHistory.AsNoTracking()
             .Where(h => h.GroupId == groupId && (h.SubjectType == "poll" || h.SubjectType == "event") &&
                         h.SubjectId == pollId && h.PlayerId == playerId)
             .OrderByDescending(h => h.CreateDate)
-            .Select(h => new ParticipationActionHistoryDto(h.Id, h.SubjectType, h.SubjectId, h.PlayerId,
-                player.Name, h.Action, h.Details, h.CreateDate,
-                h.PerformedByAdmin))
             .ToListAsync(ct);
+
+        var history = rows.Select(h => new ParticipationActionHistoryDto(
+            h.Id, h.SubjectType, h.SubjectId, h.PlayerId, player.Name,
+            h.Action, h.Details,
+            new DateTimeOffset(DateTime.SpecifyKind(h.CreateDate, DateTimeKind.Utc)),
+            h.PerformedByAdmin));
 
         return Ok(history);
     }

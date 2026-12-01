@@ -1,5 +1,6 @@
 ﻿using BratnavaFC.Application.Abstractions;
 using BratnavaFC.Application.TeamGeneration;
+using BratnavaFC.Application.Statistics;
 using BratnavaFC.Domain.Common;
 using BratnavaFC.Domain.Dtos;
 using BratnavaFC.Domain.Models;
@@ -52,6 +53,16 @@ public class TeamGenerationController : BaseApiController
         if (request == null)
             return ToResponse(Result<TeamsOptionsResultDto>.Fail("Request inválido.", ResultStatus.BadRequest));
 
+        if (request.StrategyType == StrategyType.Algorithm && request.Players is { Count: > 0 })
+        {
+            var ids = request.Players.Select(p => p.Id).Distinct().ToList();
+            var roster = await _db.Players.Where(p => ids.Contains(p.Id)).Select(p => p.GroupId).ToListAsync(cancellationToken);
+            if (roster.Count != ids.Count || roster.Distinct().Count() != 1)
+                return ToResponse(Result<TeamsOptionsResultDto>.Fail("Confira os jogadores da patota selecionada."));
+            var games = await new ChampionshipStatsSource(_db).CountDrawGamesUpToThreeAsync(roster[0], cancellationToken);
+            if (ChampionshipStatsSource.AlgorithmBlockedReason(games) is { } reason)
+                return ToResponse(Result<TeamsOptionsResultDto>.Fail(reason));
+        }
         var result = await _teamService.GenerateAsync(request, count, cancellationToken);
         return ToResponse(result);
     }

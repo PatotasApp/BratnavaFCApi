@@ -64,4 +64,9 @@ public class PlayerStats
     /// Called "físico" in the UI. Null when the admin has not set a physical rating for this player.
     /// </summary>
     public double? PhysicalRatingNorm { get; init; }
+    public double? FootworkRatingNorm { get; init; }
+    public double? ReflexRatingNorm { get; init; }
+    public double? PositioningRatingNorm { get; init; }
+    public int RoleMatchesPlayed { get; init; }
+    public bool IsPlayingAlternateRole { get; init; }
 }

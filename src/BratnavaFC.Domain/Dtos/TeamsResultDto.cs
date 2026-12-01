@@ -32,6 +32,10 @@ public sealed record TeamOptionDto(
 )
 {
     public TeamOptionExplanationDto? Explanation  { get; init; }
+    public int? ParticipantsWithRoleHistory { get; init; }
+    public int? ParticipantsWithRoleRatings { get; init; }
+    public int? ParticipantsEvaluated { get; init; }
+    public bool? SearchLimited { get; init; }
 
     /// <summary>Difference in attack rating totals between teams. Null when no players are rated.</summary>
     public double? AttackDiff   { get; init; }

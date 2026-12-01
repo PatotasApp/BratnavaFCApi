@@ -97,7 +97,8 @@ public sealed class PlayerStatsServiceTests
         BratnavaFC.Infrastructure.Data.AppDbContext db,
         Guid groupId,
         Guid p1Id,
-        Guid p2Id)
+        Guid p2Id,
+        bool p1Goalkeeper = false)
     {
         var p1 = await db.Players.FindAsync(p1Id)
                  ?? throw new InvalidOperationException("p1 não encontrado.");
@@ -107,6 +108,7 @@ public sealed class PlayerStatsServiceTests
         var match = new MatchEntity(groupId, DateTime.UtcNow.AddDays(-1), "Arena");
         match.AddPlayer(new MatchPlayerEntity(p1.Id), p1);
         match.AddPlayer(new MatchPlayerEntity(p2.Id), p2);
+        if (p1Goalkeeper) match.Players.Single(p => p.PlayerId == p1.Id).SetIsGoalkeeper(true);
         db.Matches.Add(match);
         await db.SaveChangesAsync();
 
@@ -130,6 +132,68 @@ public sealed class PlayerStatsServiceTests
     // -----------------------------------------------------------------
     // Testes
     // -----------------------------------------------------------------
+
+    [Fact]
+    public async Task EnrichPlayers_SeparatesHistoryAndRatingsByMatchRole()
+    {
+        await using var db = DbContextFactory.Create(nameof(EnrichPlayers_SeparatesHistoryAndRatingsByMatchRole));
+        var group = await SeedGroupAsync(db);
+        var player = await SeedPlayerAsync(db, group.Id);
+        var opponent = await SeedPlayerAsync(db, group.Id);
+        player.SetAttackRating(10);
+        player.SetOverallRating(9);
+        player.SetFootworkRating(6);
+        player.SetReflexRating(8);
+        player.SetPositioningRating(7);
+        await db.SaveChangesAsync();
+        await SeedFinalizedMatchAsync(db, group.Id, player.Id, opponent.Id);
+        await SeedFinalizedMatchAsync(db, group.Id, player.Id, opponent.Id, true);
+        await SeedFinalizedMatchAsync(db, group.Id, player.Id, opponent.Id, true);
+        db.ChangeTracker.Clear();
+        var stats = (await CreateSut(db).EnrichPlayersAsync([new PlayerRequestDto(player.Id, player.Name, true)])).Data!.Single();
+        stats.RoleMatchesPlayed.Should().Be(2);
+        stats.IsPlayingAlternateRole.Should().BeTrue();
+        stats.AttackRatingNorm.Should().BeNull();
+        stats.PhysicalRatingNorm.Should().BeNull();
+        stats.ReflexRatingNorm.Should().Be(0.8);
+        stats.SynergyWith.Should().BeEmpty();
+
+        await SeedFinalizedMatchAsync(db, group.Id, player.Id, opponent.Id, true);
+        db.ChangeTracker.Clear();
+        var afterThird = (await CreateSut(db).EnrichPlayersAsync([new PlayerRequestDto(player.Id, player.Name, true)])).Data!.Single();
+        afterThird.RoleMatchesPlayed.Should().Be(3);
+        afterThird.Wins.Should().Be(3);
+        afterThird.NeutralOverride.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task EnrichPlayers_MissingScoreDoesNotCountAsLossOrDamageSynergy()
+    {
+        await using var db = DbContextFactory.Create(nameof(EnrichPlayers_MissingScoreDoesNotCountAsLossOrDamageSynergy));
+        var group = await SeedGroupAsync(db);
+        var p1 = await SeedPlayerAsync(db, group.Id);
+        var p2 = await SeedPlayerAsync(db, group.Id);
+        var opponent = await SeedPlayerAsync(db, group.Id);
+        var p4 = await SeedPlayerAsync(db, group.Id);
+        for (var i = 0; i < 3; i++)
+        {
+            await SeedFinalizedMatchSameTeamAsync(db, group.Id, p1.Id, p2.Id, opponent.Id, p4.Id, true);
+            db.ChangeTracker.Clear();
+        }
+        var requested = new List<PlayerRequestDto> { new(p1.Id, p1.Name, false), new(p2.Id, p2.Name, false) };
+        var before = (await CreateSut(db).EnrichPlayersAsync(requested)).Data!.Single(p => p.PlayerId == p1.Id);
+        await SeedFinalizedMatchSameTeamAsync(db, group.Id, p1.Id, p2.Id, opponent.Id, p4.Id, true);
+        var legacy = await db.Matches.OrderByDescending(m => m.CreateDate).FirstAsync();
+        db.Entry(legacy).Property(nameof(MatchEntity.TeamAGoals)).CurrentValue = null;
+        db.Entry(legacy).Property(nameof(MatchEntity.TeamBGoals)).CurrentValue = null;
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var after = (await CreateSut(db).EnrichPlayersAsync(requested)).Data!.Single(p => p.PlayerId == p1.Id);
+        after.RoleMatchesPlayed.Should().Be(4);
+        after.Wins.Should().Be(3);
+        after.WinRate.Should().BeApproximately(before.WinRate, 0.000001);
+        after.SynergyWith[p2.Id].Should().BeApproximately(before.SynergyWith[p2.Id], 0.000001);
+    }
 
     [Fact]
     public async Task GetSpotlightReportAsync_ShouldExposeOnlyLinkedUserIds()
