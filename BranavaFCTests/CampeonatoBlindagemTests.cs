@@ -122,7 +122,7 @@ public sealed class CampeonatoBlindagemTests : IClassFixture<CampeonatoPostgresF
         var actualLines = actual.Split('\n');
         var diff = actualLines.Where((line, i) => i >= expectedLines.Length || expectedLines[i] != line)
             .Select(line => line.Split(" = ")[0]).ToList();
-        diff.Should().BeEmpty("as estatísticas sem campeonato não podem mudar (saídas diferentes: " + string.Join(", ", diff) + ")");
+        diff.Should().BeEmpty("as estatísticas sem campeonato não podem mudar (saídas diferentes: " + string.Join(", ", diff) + "). Valores atuais: " + string.Join("\n", actualLines.Where(line => diff.Any(key => line.StartsWith(key + " = ")))));
         actualLines.Length.Should().Be(expectedLines.Length);
     }
 
