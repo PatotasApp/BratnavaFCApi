@@ -135,6 +135,35 @@ public class GroupServiceTests
     // ─── GetByIdAsync ─────────────────────────────────────────────────────────
 
     [Fact]
+    public async Task GroupQueries_ShouldReturnSavedGoalkeeperRatings()
+    {
+        await using var db = DbContextFactory.Create(nameof(GroupQueries_ShouldReturnSavedGoalkeeperRatings));
+        var group = new GroupEntity("Patota", null, Guid.NewGuid());
+        var goalkeeper = new PlayerEntity("Goleiro", null, group.Id, 0, true);
+        goalkeeper.SetFootworkRating(6);
+        goalkeeper.SetReflexRating(8);
+        goalkeeper.SetPositioningRating(7);
+        db.Groups.Add(group);
+        db.Players.Add(goalkeeper);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var sut = CreateSut(db);
+        var detail = await sut.GetByIdAsync(group.Id, CancellationToken.None);
+        var all = await sut.GetAllGroupsAsync(1, 20, CancellationToken.None);
+
+        detail.Success.Should().BeTrue();
+        var player = detail.Data!.Players.Single();
+        player.FootworkRating.Should().Be(6);
+        player.ReflexRating.Should().Be(8);
+        player.PositioningRating.Should().Be(7);
+        var listed = all.Data!.Items.Single().Players.Single();
+        listed.FootworkRating.Should().Be(6);
+        listed.ReflexRating.Should().Be(8);
+        listed.PositioningRating.Should().Be(7);
+    }
+
+    [Fact]
     public async Task GetByIdAsync_WhenGroupNotFound_ShouldReturnFailure()
     {
         // Arrange

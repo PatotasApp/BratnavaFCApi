@@ -301,7 +301,7 @@ public class GroupService : IGroupService
                 .Where(p => p.GroupId == groupId)
                 .ToListAsync(cancellationToken);
 
-            var players = allPlayers.Select(p => new Domain.Dtos.Players.PlayerDto(p.Id, p.Name, p.UserId, p.User?.UserName, p.SkillPoints, p.IsGoalkeeper, p.IsGuest, p.Status, p.GuestStarRating, p.AttackRating, p.DefenseRating, p.OverallRating, PhotoUrl(p.User))).ToList();
+            var players = allPlayers.Select(p => new Domain.Dtos.Players.PlayerDto(p.Id, p.Name, p.UserId, p.User?.UserName, p.SkillPoints, p.IsGoalkeeper, p.IsGuest, p.Status, p.GuestStarRating, p.AttackRating, p.DefenseRating, p.OverallRating, PhotoUrl(p.User), p.FootworkRating, p.ReflexRating, p.PositioningRating)).ToList();
 
             var adminUserIds      = group.Admins.Select(x => x.UserId).ToArray();
             var financeiroUserIds = group.Financeiros.Select(x => x.UserId).ToArray();
@@ -415,7 +415,8 @@ public class GroupService : IGroupService
             g.Players.Select(p => new Domain.Dtos.Players.PlayerDto(
                 p.Id, p.Name, p.UserId, p.User?.UserName,
                 p.SkillPoints, p.IsGoalkeeper, p.IsGuest, p.Status, p.GuestStarRating,
-                p.AttackRating, p.DefenseRating, p.OverallRating, PhotoUrl(p.User))).ToList(),
+                p.AttackRating, p.DefenseRating, p.OverallRating, PhotoUrl(p.User),
+                p.FootworkRating, p.ReflexRating, p.PositioningRating)).ToList(),
             g.CreatedByUserId
         )
         {
