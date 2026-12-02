@@ -110,6 +110,9 @@ public sealed class UsersController : BaseApiController
     public async Task<IActionResult> UpdateAsync(Guid userId, [FromBody] UpdateUserDto dto, CancellationToken cancellationToken)
     {
         if (dto == null) return BadRequest();
+        // Alterar o perfil da plataforma é reservado a GodMode; admins de patota
+        // não podem se promover nem promover outras contas por chamada direta à API.
+        if (dto.Role.HasValue && !User.IsInRole("GodMode")) return Forbid();
 
         var result = await _userService.UpdateAsync(userId, dto, cancellationToken);
         return ToResponse(result);
