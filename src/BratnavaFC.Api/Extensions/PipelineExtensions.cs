@@ -75,6 +75,7 @@ public static class PipelineExtensions
 
         app.UseAuthorization();
 
+        app.UseMiddleware<PlatformActivityMiddleware>();
         app.UseMiddleware<AuditMiddleware>();
 
         return app;

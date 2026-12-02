@@ -8,12 +8,12 @@ using Microsoft.AspNetCore.Mvc;
 namespace BratnavaFC.Api.Controllers;
 
 /// <summary>
-/// Painel das planilhas recebidas, exclusivo dos administradores da plataforma (Admin e
-/// GodMode). O arquivo é privado: só sai por aqui, pela própria API, nunca por URL pública.
+/// Painel das planilhas recebidas, exclusivo de GodMode. O arquivo é privado:
+/// só sai por aqui, pela própria API, nunca por URL pública.
 /// </summary>
 [ApiController]
 [Route("api/admin/spreadsheets")]
-[Authorize(Roles = "Admin,GodMode")]
+[Authorize(Roles = "GodMode")]
 public sealed class AdminSpreadsheetsController : BaseApiController
 {
     private readonly IGroupSpreadsheetService _service;

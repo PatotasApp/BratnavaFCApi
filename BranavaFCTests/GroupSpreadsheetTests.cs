@@ -405,11 +405,11 @@ public sealed class GroupSpreadsheetTests
     }
 
     [Fact]
-    public void Painel_SoAdminEGodMode()
+    public void Painel_SoGodMode()
     {
         var roles = typeof(AdminSpreadsheetsController).GetCustomAttribute<AuthorizeAttribute>()!.Roles!
             .Split(',').Select(r => r.Trim());
-        roles.Should().BeEquivalentTo("Admin", "GodMode");
+        roles.Should().BeEquivalentTo("GodMode");
 
         // Nenhuma ação do painel pode afrouxar a regra da classe.
         typeof(AdminSpreadsheetsController).GetMethods()

@@ -602,6 +602,9 @@ public class UserService : IUserService
         //
         // Pelo contexto e não pelo repositório: a operação atravessa uma dúzia de tabelas, e
         // salvar pelo repositório de UserEntity seria porta estreita para mudança larga.
+        // Registra apenas a data, sem identidade, na mesma transação da exclusão.
+        _db.PlatformAccountDeletions.Add(new PlatformAccountDeletionEntity());
+        await _db.SaveChangesAsync(cancellationToken);
         await _db.Users.Where(x => x.Id == userId).ExecuteDeleteAsync(cancellationToken);
 
         await tx.CommitAsync(cancellationToken);

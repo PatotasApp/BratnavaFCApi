@@ -54,6 +54,11 @@ public class AppDbContext : DbContext
     public DbSet<ContentReportEntity> ContentReports => Set<ContentReportEntity>();
     public DbSet<UserBlockEntity> UserBlocks => Set<UserBlockEntity>();
     public DbSet<GroupSpreadsheetEntity> GroupSpreadsheets => Set<GroupSpreadsheetEntity>();
+    public DbSet<CrmLeadEntity> CrmLeads => Set<CrmLeadEntity>();
+    public DbSet<CrmLeadActivityEntity> CrmLeadActivities => Set<CrmLeadActivityEntity>();
+    public DbSet<PlatformUserActivityEntity> PlatformUserActivity => Set<PlatformUserActivityEntity>();
+    public DbSet<PlatformAccountDeletionEntity> PlatformAccountDeletions => Set<PlatformAccountDeletionEntity>();
+    public DbSet<PlatformAnalyticsCoverageEntity> PlatformAnalyticsCoverage => Set<PlatformAnalyticsCoverageEntity>();
     public DbSet<GroupTransactionEntity> GroupTransactions => Set<GroupTransactionEntity>();
     public DbSet<PlayerMatchStatContributionEntity> PlayerMatchStatContributions => Set<PlayerMatchStatContributionEntity>();
     public DbSet<PlayerStatProjectionEntity> PlayerStatProjections => Set<PlayerStatProjectionEntity>();
@@ -76,6 +81,11 @@ public class AppDbContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.ApplyConfiguration(new CrmLeadConfiguration());
+        modelBuilder.ApplyConfiguration(new CrmLeadActivityConfiguration());
+        modelBuilder.ApplyConfiguration(new PlatformUserActivityConfiguration());
+        modelBuilder.ApplyConfiguration(new PlatformAccountDeletionConfiguration());
+        modelBuilder.ApplyConfiguration(new PlatformAnalyticsCoverageConfiguration());
         // ── Notifications ────────────────────────────────────────────────────
         modelBuilder.ApplyConfiguration(new UserNotificationEntityConfiguration());
         modelBuilder.ApplyConfiguration(new ReplayClipScorerEntityConfiguration());

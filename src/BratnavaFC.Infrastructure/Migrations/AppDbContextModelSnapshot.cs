@@ -17,7 +17,7 @@ namespace BratnavaFC.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.17")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -782,6 +782,89 @@ namespace BratnavaFC.Infrastructure.Migrations
                     b.HasIndex("ReporterUserId", "TargetType", "TargetId");
 
                     b.ToTable("ContentReports");
+                });
+
+            modelBuilder.Entity("BratnavaFC.Domain.Entities.CrmLeadActivityEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ActorUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<Guid>("LeadId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LeadId", "CreatedAt");
+
+                    b.ToTable("CrmLeadActivities", (string)null);
+                });
+
+            modelBuilder.Entity("BratnavaFC.Domain.Entities.CrmLeadEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("AssignedToUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ContactName")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("GroupName")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("Notes")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<string>("WhatsApp")
+                        .IsRequired()
+                        .HasMaxLength(15)
+                        .HasColumnType("character varying(15)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssignedToUserId");
+
+                    b.HasIndex("Status");
+
+                    b.ToTable("CrmLeads", (string)null);
                 });
 
             modelBuilder.Entity("BratnavaFC.Domain.Entities.ExtraChargeEntity", b =>
@@ -1833,6 +1916,50 @@ namespace BratnavaFC.Infrastructure.Migrations
                     b.HasIndex("GroupId", "SubjectType", "SubjectId", "PlayerId", "CreateDate");
 
                     b.ToTable("ParticipationActionHistory", (string)null);
+                });
+
+            modelBuilder.Entity("BratnavaFC.Domain.Entities.PlatformAccountDeletionEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeletedAt");
+
+                    b.ToTable("PlatformAccountDeletions", (string)null);
+                });
+
+            modelBuilder.Entity("BratnavaFC.Domain.Entities.PlatformAnalyticsCoverageEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("PlatformAnalyticsCoverage", (string)null);
+                });
+
+            modelBuilder.Entity("BratnavaFC.Domain.Entities.PlatformUserActivityEntity", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("LastSeenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("LastSeenAt");
+
+                    b.ToTable("PlatformUserActivity", (string)null);
                 });
 
             modelBuilder.Entity("BratnavaFC.Domain.Entities.PlayerEntity", b =>
@@ -3246,6 +3373,15 @@ namespace BratnavaFC.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("BratnavaFC.Domain.Entities.CrmLeadActivityEntity", b =>
+                {
+                    b.HasOne("BratnavaFC.Domain.Entities.CrmLeadEntity", null)
+                        .WithMany()
+                        .HasForeignKey("LeadId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("BratnavaFC.Domain.Entities.ExtraChargeEntity", b =>
                 {
                     b.HasOne("BratnavaFC.Domain.Entities.GroupEntity", "Group")
@@ -3576,6 +3712,15 @@ namespace BratnavaFC.Infrastructure.Migrations
                     b.Navigation("Group");
 
                     b.Navigation("Player");
+                });
+
+            modelBuilder.Entity("BratnavaFC.Domain.Entities.PlatformUserActivityEntity", b =>
+                {
+                    b.HasOne("BratnavaFC.Domain.Entities.UserEntity", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("BratnavaFC.Domain.Entities.PlayerEntity", b =>
