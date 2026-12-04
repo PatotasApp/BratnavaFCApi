@@ -46,6 +46,7 @@ public sealed class RealtimeHub : Hub
 
         return await _db.Players
             .AsNoTracking()
-            .AnyAsync(p => p.GroupId == groupId && p.UserId == userId && !p.IsGuest);
+            .AnyAsync(p => p.GroupId == groupId && p.UserId == userId &&
+                (!p.IsGuest || (p.GuestHasGroupAccess && p.Status == Domain.Enums.Status.Active)));
     }
 }

@@ -413,7 +413,7 @@ public class ChampionshipEntity : BaseEntity
             throw new InvalidOperationException("O jogador nao pode votar em si mesmo.");
 
         var voter = FindParticipant(voterPlayerId);
-        if (voter.Player?.IsGuest == true)
+        if (voter.Player is { IsGuest: true, GuestHasGroupAccess: false })
             throw new InvalidOperationException("Convidados não podem votar no MVP.");
         if (voter.TeamId is null || voter.DidNotPlay)
             throw new InvalidOperationException("Apenas quem jogou o campeonato pode votar.");

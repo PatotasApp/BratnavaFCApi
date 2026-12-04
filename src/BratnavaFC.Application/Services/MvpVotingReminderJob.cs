@@ -44,7 +44,7 @@ public sealed class MvpVotingReminderJob : IMvpVotingReminderJob
 
         var pendingUserIds = match.Players
             .Where(mp => mp.InviteResponse == InviteResponse.Accepted
-                      && mp.Player?.IsGuest != true
+                      && (mp.Player?.IsGuest != true || mp.Player.GuestHasGroupAccess)
                       && mp.Player?.UserId != null
                       && !voterIds.Contains(mp.Id))
             .Select(mp => mp.Player!.UserId!.Value)

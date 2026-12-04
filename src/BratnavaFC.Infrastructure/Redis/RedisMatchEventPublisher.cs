@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using BratnavaFC.Domain.Entities;
+using BratnavaFC.Domain.Common;
 using BratnavaFC.Domain.Enums;
 using BratnavaFC.Infrastructure.Data;
 using Microsoft.Extensions.Logging;
@@ -25,6 +26,7 @@ public class RedisMatchEventPublisher : IMatchEventPublisher
     {
         Converters = { new JsonStringEnumConverter() },
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
     public RedisMatchEventPublisher(
@@ -41,6 +43,9 @@ public class RedisMatchEventPublisher : IMatchEventPublisher
 
     public async Task<string> PublishAsync(Guid groupId, Guid matchId, MatchEventType type, int secondsBeforeStart, int durationSeconds, DateTimeOffset? eventTime = null, CancellationToken ct = default)
     {
+        // Outras patotas continuam usando o placar, sem gerar pedidos para as câmeras.
+        if (!ReplayCapturePolicy.IsEnabled(groupId)) return "replay-disabled";
+
         var replayEventTime = (eventTime ?? DateTimeOffset.UtcNow)
             .ToUniversalTime()
             .AddHours(BrasiliaUtcOffsetHours);

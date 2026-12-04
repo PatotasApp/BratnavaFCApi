@@ -116,6 +116,11 @@ public sealed class BillingAdminServiceTests
         var paid = await kit.Billing().SubmitPurchaseAsync(g.Id, user.Id, new SubmitPurchaseDto("simulated", "patota_1m", null, null), null, default);
 
         paid.Data!.AccessEndsAt.Should().Be(kit.Now.AddDays(-1).AddDays(40).AddMonths(1));
+        var summary = (await kit.Admin().ListGroupsAsync(null, null, default)).Single();
+        summary.AccessPeriods.Should().ContainSingle(p => p.Source == "trial" && p.End == kit.Now.AddDays(-1).AddDays(30));
+        summary.AccessPeriods.Should().ContainSingle(p => p.Source == "bonus" && p.Start == kit.Now.AddDays(-1).AddDays(30) && p.End == kit.Now.AddDays(-1).AddDays(40));
+        summary.AccessPeriods.Should().ContainSingle(p => p.Source == "simulated" && p.End == paid.Data.AccessEndsAt);
+        summary.AccessPeriods.Should().NotContain(p => p.Source == "purchase");
     }
 
     [Fact]

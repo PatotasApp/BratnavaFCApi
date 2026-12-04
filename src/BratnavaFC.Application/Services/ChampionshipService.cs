@@ -74,7 +74,7 @@ public sealed class ChampionshipService : IChampionshipService
             return new ChampionshipSummaryDto(
                 c.Id, c.Name, c.PlayedAt, c.PlaceName, c.Status, c.Teams.Count,
                 gameCounts.GetValueOrDefault(c.Id),
-                champion?.Name, champion?.Color?.HexValue, c.Rules.BuildBadges());
+                champion?.Name, champion?.ColorHexSnapshot ?? champion?.Color?.HexValue, c.Rules.BuildBadges());
         }).ToList());
     }
 
@@ -134,7 +134,7 @@ public sealed class ChampionshipService : IChampionshipService
             championship.Teams.OrderBy(t => t.Order)
                 .Select(t => new ChampionshipTeamDto(
                     t.Id, t.Name, t.ColorId,
-                    t.ColorId.HasValue ? colors.GetValueOrDefault(t.ColorId.Value) : null,
+                    t.ColorHexSnapshot ?? (t.ColorId.HasValue ? colors.GetValueOrDefault(t.ColorId.Value) : null),
                     t.FinalPosition,
                     championship.Players.Where(p => p.TeamId == t.Id).Select(p => p.PlayerId).ToList()))
                 .ToList(),
@@ -336,7 +336,7 @@ public sealed class ChampionshipService : IChampionshipService
             .ToDictionaryAsync(c => c.Id, c => c.HexValue, ct);
         var teams = championship.Teams.ToDictionary(t => t.Id);
         string Name(Guid id) => teams.TryGetValue(id, out var t) ? t.Name : "Time";
-        string? Hex(Guid id) => teams.TryGetValue(id, out var t) && t.ColorId.HasValue ? colors.GetValueOrDefault(t.ColorId.Value) : null;
+        string? Hex(Guid id) => teams.TryGetValue(id, out var t) ? t.ColorHexSnapshot ?? (t.ColorId.HasValue ? colors.GetValueOrDefault(t.ColorId.Value) : null) : null;
 
         var result = games.Select(game =>
         {
@@ -357,8 +357,8 @@ public sealed class ChampionshipService : IChampionshipService
             }).ToList();
             return new ChampionshipGameReplaysDto(
                 game.Id, order,
-                game.ChampionshipTeamAId!.Value, Name(game.ChampionshipTeamAId.Value), Hex(game.ChampionshipTeamAId.Value),
-                game.ChampionshipTeamBId!.Value, Name(game.ChampionshipTeamBId.Value), Hex(game.ChampionshipTeamBId.Value),
+                game.ChampionshipTeamAId!.Value, Name(game.ChampionshipTeamAId.Value), game.TeamAColorHexSnapshot ?? Hex(game.ChampionshipTeamAId.Value),
+                game.ChampionshipTeamBId!.Value, Name(game.ChampionshipTeamBId.Value), game.TeamBColorHexSnapshot ?? Hex(game.ChampionshipTeamBId.Value),
                 game.TeamAGoals, game.TeamBGoals, gameClips);
         }).ToList();
 
@@ -732,7 +732,7 @@ public sealed class ChampionshipService : IChampionshipService
             .Select(v => new ChampionshipVoteRowDto(v.VoterPlayerId, v.VotedPlayerId, v.GameId))
             .ToList();
         var voters = championship.Players
-            .Where(p => p.Player?.IsGuest != true && p.TeamId is not null && !p.DidNotPlay)
+            .Where(p => (p.Player?.IsGuest != true || p.Player.GuestHasGroupAccess) && p.TeamId is not null && !p.DidNotPlay)
             .OrderBy(p => p.Player?.Name)
             .Select(p => p.PlayerId)
             .ToList();
@@ -970,7 +970,7 @@ public sealed class ChampionshipService : IChampionshipService
     private static bool CanVote(ChampionshipEntity c, ChampionshipPlayerEntity? me, IReadOnlyList<MatchEntity> games)
     {
         if (c.Status != ChampionshipStatus.PostGame || me is null || c.Rules.MvpMode == MvpMode.None) return false;
-        if (me.Player?.IsGuest == true || me.TeamId is null || me.DidNotPlay) return false;
+        if (me.Player is { IsGuest: true, GuestHasGroupAccess: false } || me.TeamId is null || me.DidNotPlay) return false;
 
         var myVotes = c.Votes.Where(v => v.VoterPlayerId == me.PlayerId).ToList();
         return c.Rules.MvpMode == MvpMode.PerChampionship

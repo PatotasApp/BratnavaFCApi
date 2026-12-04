@@ -64,7 +64,8 @@ public class PlayersController : GroupAuthorizedController
             // O mensalista pode ajustar o próprio apelido (e se é goleiro) na sua patota.
             var me = GetCurrentUserId();
             var isOwnPlayer = me != null && await _db.Players.AnyAsync(
-                p => p.Id == playerId && p.UserId == me.Value && !p.IsGuest, cancellationToken);
+                p => p.Id == playerId && p.UserId == me.Value &&
+                    (!p.IsGuest || (p.GuestHasGroupAccess && p.Status == Domain.Enums.Status.Active)), cancellationToken);
             if (!isOwnPlayer) return Forbid();
 
             return ToResponse(await _playerService.UpdateOwnAsync(

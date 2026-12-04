@@ -9,5 +9,6 @@ public sealed class ExtraChargeDto
     public DateOnly?                DueDate     { get; init; }
     public DateTime                 CreatedAt   { get; init; }
     public bool                     IsCancelled { get; init; }
+    public Guid?                    EventId     { get; init; }
     public ExtraChargePaymentDto[]  Payments    { get; init; } = [];
 }

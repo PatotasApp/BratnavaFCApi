@@ -25,14 +25,14 @@ public static class ChampionshipHistoryItems
                 game.Id, game.PlayedAt, game.TeamAGoals ?? 0, game.TeamBGoals ?? 0,
                 (int)MatchStatus.Finalized, MatchStatus.Finalized.ToString(), c.PlaceName, colorA, colorB, playerIds,
                 Kind: "championshipGame", ChampionshipId: c.Id, ChampionshipName: c.Name,
-                ChampionTeamName: champion?.Name, ChampionTeamColorHex: champion?.Color?.HexValue, RuleBadges: badges);
+                ChampionTeamName: champion?.Name, ChampionTeamColorHex: champion?.ColorHexSnapshot ?? champion?.Color?.HexValue, RuleBadges: badges);
         }
 
         return new MatchHistoryItemDto(
             c.Id, c.PlayedAt, 0, 0,
             (int)MatchStatus.Finalized, MatchStatus.Finalized.ToString(), c.PlaceName, null, null, playerIds,
             Kind: "championship", ChampionshipId: c.Id, ChampionshipName: c.Name,
-            ChampionTeamName: champion?.Name, ChampionTeamColorHex: champion?.Color?.HexValue, RuleBadges: badges,
+            ChampionTeamName: champion?.Name, ChampionTeamColorHex: champion?.ColorHexSnapshot ?? champion?.Color?.HexValue, RuleBadges: badges,
             Podium: Podium(c));
     }
 
@@ -79,7 +79,7 @@ public static class ChampionshipHistoryItems
         var team = c.Teams.FirstOrDefault(t => t.Id == side.TeamId);
         return new PlayerRecentMatchDto(
             c.Id, c.PlayedAt, 0, 0,
-            MatchStatus.Finalized.ToString(), c.PlaceName, team?.Color?.HexValue, team?.Name, null, null,
+            MatchStatus.Finalized.ToString(), c.PlaceName, team?.ColorHexSnapshot ?? team?.Color?.HexValue, team?.Name, null, null,
             1, playerGoals, playerAssists, playerOwnGoals, isMvp,
             Kind: "championship", ChampionshipId: c.Id, ChampionshipName: c.Name, PlayerResult: result,
             Podium: Podium(c), GoalsCountInStats: goalsCount, MvpCountsInStats: mvpCounts);
@@ -89,12 +89,12 @@ public static class ChampionshipHistoryItems
     private static List<ChampionshipPodiumItemDto> Podium(ChampionshipEntity c) => c.Teams
         .Where(t => t.FinalPosition is >= 1 and <= 3)
         .OrderBy(t => t.FinalPosition).ThenBy(t => t.Order)
-        .Select(t => new ChampionshipPodiumItemDto(t.FinalPosition!.Value, t.Name, t.Color?.HexValue))
+        .Select(t => new ChampionshipPodiumItemDto(t.FinalPosition!.Value, t.Name, t.ColorHexSnapshot ?? t.Color?.HexValue))
         .ToList();
 
     private static (string? Hex, string? Name) TeamColor(ChampionshipUnit unit, Guid? teamId)
     {
         var team = unit.Championship.Teams.FirstOrDefault(t => t.Id == teamId);
-        return (team?.Color?.HexValue, team?.Name);
+        return (team?.ColorHexSnapshot ?? team?.Color?.HexValue, team?.Name);
     }
 }

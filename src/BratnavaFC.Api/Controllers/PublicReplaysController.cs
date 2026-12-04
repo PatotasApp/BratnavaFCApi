@@ -56,10 +56,10 @@ public sealed class PublicReplaysController : ControllerBase
             .Where(m => m.Id == clip.MatchId)
             .Select(m => new
             {
-                TeamAColorName = m.TeamAColor != null ? m.TeamAColor.Name : null,
-                TeamAColorHex = m.TeamAColor != null ? m.TeamAColor.HexValue : null,
-                TeamBColorName = m.TeamBColor != null ? m.TeamBColor.Name : null,
-                TeamBColorHex = m.TeamBColor != null ? m.TeamBColor.HexValue : null,
+                TeamAColorName = m.TeamAColorNameSnapshot ?? (m.TeamAColor != null ? m.TeamAColor.Name : null),
+                TeamAColorHex = m.TeamAColorHexSnapshot ?? (m.TeamAColor != null ? m.TeamAColor.HexValue : null),
+                TeamBColorName = m.TeamBColorNameSnapshot ?? (m.TeamBColor != null ? m.TeamBColor.Name : null),
+                TeamBColorHex = m.TeamBColorHexSnapshot ?? (m.TeamBColor != null ? m.TeamBColor.HexValue : null),
             })
             .FirstOrDefaultAsync(ct);
 
@@ -122,10 +122,10 @@ public sealed class PublicReplaysController : ControllerBase
             c.RecordedAt,
             IsGoal(c.EventType) ? goalIds.IndexOf(c.Id) + 1 : null,
             IsGoal(c.EventType) ? goalIds.Count : null,
-            match.TeamAColor?.Name,
-            match.TeamAColor?.HexValue,
-            match.TeamBColor?.Name,
-            match.TeamBColor?.HexValue
+            (match.TeamAColorNameSnapshot ?? match.TeamAColor?.Name),
+            (match.TeamAColorHexSnapshot ?? match.TeamAColor?.HexValue),
+            (match.TeamBColorNameSnapshot ?? match.TeamBColor?.Name),
+            (match.TeamBColorHexSnapshot ?? match.TeamBColor?.HexValue)
         )).ToList();
 
         return Ok(new PublicMatchReplaysDto(
@@ -134,10 +134,10 @@ public sealed class PublicReplaysController : ControllerBase
             match.PlaceName,
             match.TeamAGoals,
             match.TeamBGoals,
-            match.TeamAColor?.Name,
-            match.TeamAColor?.HexValue,
-            match.TeamBColor?.Name,
-            match.TeamBColor?.HexValue,
+            (match.TeamAColorNameSnapshot ?? match.TeamAColor?.Name),
+            (match.TeamAColorHexSnapshot ?? match.TeamAColor?.HexValue),
+            (match.TeamBColorNameSnapshot ?? match.TeamBColor?.Name),
+            (match.TeamBColorHexSnapshot ?? match.TeamBColor?.HexValue),
             publicClips));
     }
 

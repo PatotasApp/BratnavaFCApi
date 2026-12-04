@@ -669,8 +669,14 @@ namespace BratnavaFC.Infrastructure.Migrations
                     b.Property<Guid>("ChampionshipId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ColorHexSnapshot")
+                        .HasColumnType("text");
+
                     b.Property<Guid?>("ColorId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("ColorNameSnapshot")
+                        .HasColumnType("text");
 
                     b.Property<DateTime>("CreateDate")
                         .HasColumnType("timestamp with time zone");
@@ -889,6 +895,9 @@ namespace BratnavaFC.Infrastructure.Migrations
                     b.Property<DateOnly?>("DueDate")
                         .HasColumnType("date");
 
+                    b.Property<Guid?>("EventId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("GroupId")
                         .HasColumnType("uuid");
 
@@ -932,6 +941,15 @@ namespace BratnavaFC.Infrastructure.Migrations
                     b.Property<string>("DiscountReason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<int?>("EventGuestCount")
+                        .HasColumnType("integer");
+
+                    b.Property<bool?>("EventIncludesPlayer")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal?>("EventUnitAmount")
+                        .HasColumnType("numeric");
 
                     b.Property<Guid>("ExtraChargeId")
                         .HasColumnType("uuid");
@@ -1672,14 +1690,26 @@ namespace BratnavaFC.Infrastructure.Migrations
                         .HasColumnType("smallint")
                         .HasDefaultValue((short)0);
 
+                    b.Property<string>("TeamAColorHexSnapshot")
+                        .HasColumnType("text");
+
                     b.Property<Guid?>("TeamAColorId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("TeamAColorNameSnapshot")
+                        .HasColumnType("text");
 
                     b.Property<int?>("TeamAGoals")
                         .HasColumnType("integer");
 
+                    b.Property<string>("TeamBColorHexSnapshot")
+                        .HasColumnType("text");
+
                     b.Property<Guid?>("TeamBColorId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("TeamBColorNameSnapshot")
+                        .HasColumnType("text");
 
                     b.Property<int?>("TeamBGoals")
                         .HasColumnType("integer");
@@ -1982,6 +2012,11 @@ namespace BratnavaFC.Infrastructure.Migrations
 
                     b.Property<Guid>("GroupId")
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("GuestHasGroupAccess")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<short?>("GuestOrigin")
                         .HasColumnType("smallint");

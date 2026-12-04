@@ -10,6 +10,18 @@ namespace BranavaFC.Tests;
 public sealed class PushServicePayloadTests
 {
     [Fact]
+    public async Task SendToUsersAsync_PrefixesGroupOnceInInbox()
+    {
+        await using var db = new AppDbContext(
+            new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var group = new BratnavaFC.Domain.Entities.GroupEntity("Kanelada", null, Guid.NewGuid());
+        db.Groups.Add(group);
+        await db.SaveChangesAsync();
+        var service = new PushService(db, Mock.Of<ILogger<PushService>>());
+        await service.SendToUsersAsync([Guid.NewGuid()], "Partida iniciada!", "Corpo", groupId: group.Id);
+        Assert.Equal("Kanelada · Partida iniciada!", (await db.UserNotifications.SingleAsync()).Title);
+    }
+    [Fact]
     public async Task SendToUserAsync_PersistsGroupAndUserInsideNavigationPayload()
     {
         await using var db = new AppDbContext(

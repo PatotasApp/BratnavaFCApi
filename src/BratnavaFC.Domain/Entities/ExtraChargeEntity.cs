@@ -33,6 +33,12 @@ public sealed class ExtraChargeEntity : BaseEntity
     /// <summary>Admin que criou a cobrança. Null quando ele excluiu a conta.</summary>
     public Guid?   CreatedByAdminId { get; private set; }
     public bool    IsCancelled      { get; private set; }
+    public Guid? EventId { get; private set; }
+    public void LinkEvent(Guid eventId)
+    {
+        if (eventId == Guid.Empty) throw new InvalidOperationException("Evento é obrigatório.");
+        EventId = eventId;
+    }
 
     // Navegação
     public GroupEntity?                   Group    { get; private set; }

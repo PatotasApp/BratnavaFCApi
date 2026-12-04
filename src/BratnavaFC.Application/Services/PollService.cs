@@ -181,9 +181,13 @@ public sealed class PollService : IPollService
             List<PollMemberVoteDto>? members = null;
             if (isAdmin)
             {
+                var isEvent = poll.Type == "event";
+                var includeGuests = isEvent && poll.AllowGuests;
                 var allPlayers = await _db.Players
                     .AsNoTracking()
-                    .Where(p => p.GroupId == groupId && !p.IsGuest && p.UserId != null && p.Status == Status.Active)
+                    .Where(p => p.GroupId == groupId && p.Status == Status.Active &&
+                        ((!p.IsGuest && p.UserId != null) || (p.IsGuest &&
+                            (includeGuests || (!isEvent && p.GuestHasGroupAccess)))))
                     .OrderBy(p => p.Name)
                     .Select(p => new { p.Id, p.Name })
                     .ToListAsync(ct);
@@ -581,6 +585,10 @@ public sealed class PollService : IPollService
             var poll = await _db.Polls.FirstOrDefaultAsync(p => p.Id == pollId && p.GroupId == groupId, ct);
             if (poll is null) return Result<PollDto>.Fail("Votação não encontrada.");
 
+            if (poll.IsEventType() && !poll.AllowGuests && await _db.Players.AnyAsync(
+                    p => p.Id == playerId && p.GroupId == groupId && p.IsGuest, ct))
+                return Result<PollDto>.Fail("Este evento não permite convidados.");
+
             var voteError = poll.ValidateVote(dto.OptionIds.Count);
             if (voteError is not null) return Result<PollDto>.Fail(voteError);
 
@@ -645,6 +653,10 @@ public sealed class PollService : IPollService
         {
             var poll = await _db.Polls.FirstOrDefaultAsync(p => p.Id == pollId && p.GroupId == groupId, ct);
             if (poll is null) return Result<PollDto>.Fail("Votação não encontrada.");
+
+            if (dto.OptionIds.Count > 0 && poll.IsEventType() && !poll.AllowGuests &&
+                await _db.Players.AnyAsync(p => p.Id == dto.PlayerId && p.GroupId == groupId && p.IsGuest, ct))
+                return Result<PollDto>.Fail("Este evento não permite convidados.");
 
             if (!poll.AllowMultipleVotes && dto.OptionIds.Count > 1)
                 return Result<PollDto>.Fail("Esta votação permite apenas uma opção.");

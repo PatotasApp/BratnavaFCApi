@@ -50,6 +50,16 @@ public class MatchEntity : BaseEntity
 
     public TeamColorEntity? TeamAColor { get; private set; }
     public TeamColorEntity? TeamBColor { get; private set; }
+    public string? TeamAColorNameSnapshot { get; private set; }
+    public string? TeamAColorHexSnapshot { get; private set; }
+    public string? TeamBColorNameSnapshot { get; private set; }
+    public string? TeamBColorHexSnapshot { get; private set; }
+
+    public void CaptureTeamColorSnapshot(bool teamA, TeamColorEntity? color)
+    {
+        if (teamA) { TeamAColorNameSnapshot = color?.Name; TeamAColorHexSnapshot = color?.HexValue; }
+        else { TeamBColorNameSnapshot = color?.Name; TeamBColorHexSnapshot = color?.HexValue; }
+    }
 
     /// <summary>Votação vinculada a esta partida (opcional). Null quando não há vínculo.</summary>
     public Guid? LinkedPollId { get; private set; }
@@ -351,7 +361,7 @@ public class MatchEntity : BaseEntity
         var voter = Players.FirstOrDefault(p => p.Id == voterMatchPlayerId)
             ?? throw new InvalidOperationException("Apenas jogadores da partida podem votar.");
 
-        if (voter.Player?.IsGuest == true)
+        if (voter.Player is { IsGuest: true, GuestHasGroupAccess: false })
             throw new InvalidOperationException("Convidados não podem votar no MVP.");
 
         if (Votes.Any(v => v.VoterId == voterMatchPlayerId))
@@ -395,7 +405,7 @@ public class MatchEntity : BaseEntity
         Domain.Enums.MvpTieRule tieRule = Domain.Enums.MvpTieRule.AllMvp,
         int tieMaxPlayers = 2)
     {
-        var eligible = Players.Where(p => p.Player?.IsGuest != true && (p.Team == 1 || p.Team == 2)).ToList();
+        var eligible = Players.Where(p => (p.Player?.IsGuest != true || p.Player.GuestHasGroupAccess) && (p.Team == 1 || p.Team == 2)).ToList();
         if (eligible.Count == 0) return false;
 
         var voterIds = Votes.Select(v => v.VoterId).ToHashSet();

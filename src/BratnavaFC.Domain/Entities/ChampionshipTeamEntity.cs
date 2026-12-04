@@ -20,6 +20,13 @@ public class ChampionshipTeamEntity : BaseEntity
     public string Name { get; private set; } = string.Empty;
     public Guid? ColorId { get; private set; }
     public TeamColorEntity? Color { get; private set; }
+    public string? ColorNameSnapshot { get; private set; }
+    public string? ColorHexSnapshot { get; private set; }
+    public void CaptureColorSnapshot(TeamColorEntity? color)
+    {
+        ColorNameSnapshot = color?.Name;
+        ColorHexSnapshot = color?.HexValue;
+    }
 
     /// <summary>Ordem do time: define a fila inicial do fica quem ganha e os confrontos do mata-mata.</summary>
     public int Order { get; private set; }

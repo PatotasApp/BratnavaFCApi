@@ -8,6 +8,25 @@ namespace BranavaFC.Tests;
 
 public class NotificationServiceTests
 {
+    [Fact]
+    public async Task GetMineAsync_IdentifiesGroupOnOldNotificationsWithoutDoublePrefix()
+    {
+        await using var db = DbContextFactory.Create(nameof(GetMineAsync_IdentifiesGroupOnOldNotificationsWithoutDoublePrefix));
+        var userId = Guid.NewGuid();
+        var first = new GroupEntity("Bratnava FC", null, Guid.NewGuid());
+        var second = new GroupEntity("Kanelada", null, Guid.NewGuid());
+        db.Groups.AddRange(first, second);
+        db.UserNotifications.AddRange(
+            MakeNotif(userId, first.Id, "Partida encerrada!"),
+            MakeNotif(userId, second.Id, "Kanelada · Convite para partida"),
+            new UserNotificationEntity(userId, null, "Votação", "Corpo", "poll", $"{{\"groupId\":\"{second.Id}\"}}"),
+            MakeNotif(userId, title: "Aviso geral"));
+        await db.SaveChangesAsync();
+        var result = await Sut(db).GetMineAsync(userId, null, 1, 30, CancellationToken.None);
+        result.Data!.Data.Select(n => n.Title).Should().BeEquivalentTo(
+            "Bratnava FC · Partida encerrada!", "Kanelada · Convite para partida", "Kanelada · Votação", "Aviso geral");
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static NotificationService Sut(BratnavaFC.Infrastructure.Data.AppDbContext db)

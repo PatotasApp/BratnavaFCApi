@@ -3,6 +3,7 @@ using BratnavaFC.Domain.Common;
 using BratnavaFC.Domain.Dtos.Notifications;
 using BratnavaFC.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace BratnavaFC.Application.Services;
 
@@ -40,7 +41,32 @@ public sealed class NotificationService : INotificationService
                 n.GroupId))
             .ToListAsync(ct);
 
+        var groupIds = items.Select(NotificationGroupId).Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToArray();
+        var groupNames = await _db.Groups.AsNoTracking()
+            .Where(g => groupIds.Contains(g.Id))
+            .ToDictionaryAsync(g => g.Id, g => g.Name, ct);
+        items = items.Select(n => n with
+        {
+            Title = NotificationTitle.WithGroup(n.Title,
+                NotificationGroupId(n) is { } id ? groupNames.GetValueOrDefault(id) : null)
+        }).ToList();
+
         return Result<NotificationPageDto>.Ok(new NotificationPageDto(items, total, page, pageSize));
+    }
+
+    private static Guid? NotificationGroupId(NotificationItemDto notification)
+    {
+        if (notification.GroupId.HasValue) return notification.GroupId;
+        if (string.IsNullOrWhiteSpace(notification.DataJson)) return null;
+        try
+        {
+            using var data = JsonDocument.Parse(notification.DataJson);
+            return data.RootElement.ValueKind == JsonValueKind.Object &&
+                   data.RootElement.TryGetProperty("groupId", out var value) &&
+                   value.ValueKind == JsonValueKind.String && Guid.TryParse(value.GetString(), out var id)
+                ? id : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     public async Task<Result<int>> GetUnreadCountAsync(

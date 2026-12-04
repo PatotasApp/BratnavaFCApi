@@ -23,6 +23,9 @@ public static class AuthenticationExtensions
         //
         // Exige AddInfrastructure() antes desta chamada, que é quem inicializa o FirebaseApp.
         var projectId = FirebaseProjectId.FromInitializedApp();
+        if (Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") == "Development" &&
+            Environment.GetEnvironmentVariable("LOCAL_FIREBASE_PROJECT_ID") is { Length: > 0 } localProjectId)
+            projectId = localProjectId;
 
         if (string.IsNullOrWhiteSpace(projectId))
             throw new InvalidOperationException(

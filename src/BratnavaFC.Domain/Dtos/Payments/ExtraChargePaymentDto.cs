@@ -14,4 +14,7 @@ public sealed class ExtraChargePaymentDto
     public DateTime?     PaidAt         { get; init; }
     public bool          HasProof       { get; init; }
     public string?       ProofFileName  { get; init; }
+    public bool? EventIncludesPlayer { get; init; }
+    public int? EventGuestCount { get; init; }
+    public decimal? EventUnitAmount { get; init; }
 }

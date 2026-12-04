@@ -10,6 +10,8 @@ public class PlayerEntity : InactivatableEntity
     public decimal SkillPoints { get; private set; }
     public bool IsGoalkeeper { get; private set; }
     public bool IsGuest { get; private set; }
+    /// <summary>Acesso explícito à patota para um convidado com conta vinculada.</summary>
+    public bool GuestHasGroupAccess { get; private set; }
     public GuestOrigin? GuestOrigin { get; private set; }
 
     /// <summary>
@@ -83,7 +85,18 @@ public class PlayerEntity : InactivatableEntity
     public void SetIsGuest(bool isGuest)
     {
         IsGuest = isGuest;
-        if (!isGuest) GuestOrigin = null;
+        if (!isGuest)
+        {
+            GuestOrigin = null;
+            GuestHasGroupAccess = false;
+        }
+    }
+
+    public void SetGuestGroupAccess(bool allowed)
+    {
+        if (allowed && (!IsGuest || !UserId.HasValue))
+            throw new InvalidOperationException("O acesso de convidado exige uma conta vinculada.");
+        GuestHasGroupAccess = allowed;
     }
 
     public void SetGuestOrigin(GuestOrigin origin)
@@ -96,6 +109,7 @@ public class PlayerEntity : InactivatableEntity
     public void ClearUser()
     {
         UserId = null;
+        GuestHasGroupAccess = false;
     }
 
     /// <summary>Marca a data de entrada como mensalista. Chamado ao aceitar o convite.</summary>

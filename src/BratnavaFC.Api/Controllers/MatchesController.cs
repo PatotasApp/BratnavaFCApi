@@ -263,7 +263,7 @@ public class MatchesController : GroupAuthorizedController
     }
 
     /// <summary>
-    /// Devolve o userId do chamador quando <paramref name="playerId"/> é o jogador (não convidado)
+    /// Devolve o userId do chamador quando <paramref name="playerId"/> é o jogador com acesso
     /// dele nesta patota; senão null.
     /// </summary>
     private async Task<Guid?> GetSelfUserIdAsync(Guid groupId, Guid playerId, CancellationToken ct)
@@ -272,7 +272,7 @@ public class MatchesController : GroupAuthorizedController
         if (userId is null) return null;
 
         var isSelf = await _db.Players.AnyAsync(p =>
-            p.Id == playerId && p.GroupId == groupId && p.UserId == userId.Value && !p.IsGuest, ct);
+            p.Id == playerId && p.GroupId == groupId && p.UserId == userId.Value && (!p.IsGuest || p.GuestHasGroupAccess), ct);
 
         return isSelf ? userId : null;
     }
@@ -1098,6 +1098,29 @@ public class MatchesController : GroupAuthorizedController
                 match.IncrementReplayGoal(dto.Type);
                 await _db.SaveChangesAsync(ct);
             }
+            await _realtime.MatchChangedAsync(groupId, matchId, "match.replay-event.published", ct);
+            return Ok(new { queueId });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>Enfileira vídeo de gol cujo placar já foi atualizado.</summary>
+    [HttpPost("group/{groupId:guid}/{matchId:guid}/events/replay-only")]
+    public async Task<IActionResult> PublishReplayOnly(Guid groupId, Guid matchId,
+        [FromBody] PublishMatchEventRequest dto, CancellationToken ct)
+    {
+        if (!await IsGroupAdminAsync(groupId, _db, ct)) return Forbid();
+        if (dto.Type is not (Domain.Enums.MatchEventType.GolTimeA or Domain.Enums.MatchEventType.GolTimeB))
+            return BadRequest(new { error = "Selecione o time do gol." });
+        if (!await _db.Matches.AnyAsync(m => m.Id == matchId && m.GroupId == groupId, ct))
+            return NotFound(new { error = "Partida não encontrada." });
+        try
+        {
+            var queueId = await _eventPublisher.PublishAsync(groupId, matchId, dto.Type,
+                dto.SecondsBeforeStart, dto.DurationSeconds, dto.EventTime, ct);
             await _realtime.MatchChangedAsync(groupId, matchId, "match.replay-event.published", ct);
             return Ok(new { queueId });
         }

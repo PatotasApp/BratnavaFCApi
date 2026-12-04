@@ -100,7 +100,10 @@ public sealed record BillingGroupListItemDto(
     bool IsLifetime,
     int PurchaseCount,
     DateTime? LastPurchaseAt,
-    DateTime GroupCreatedAt);
+    DateTime GroupCreatedAt,
+    IReadOnlyList<BillingAccessPeriodDto> AccessPeriods);
+
+public sealed record BillingAccessPeriodDto(string Source, DateTime Start, DateTime End);
 
 public sealed record BillingGroupDetailDto(
     BillingGroupListItemDto Summary,
