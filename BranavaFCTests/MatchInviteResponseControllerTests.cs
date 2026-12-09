@@ -22,6 +22,25 @@ namespace BranavaFC.Tests;
 public sealed class MatchInviteResponseControllerTests
 {
     [Fact]
+    public async Task OnlyGroupAdminCanCancelGuestInvite()
+    {
+        var adminId = Guid.NewGuid();
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = new GroupEntity("G", null, adminId);
+        var guest = new PlayerEntity("Convidado", Guid.NewGuid(), group.Id, 0, false, true);
+        var match = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(1), "Campo");
+        db.Groups.Add(group); db.Players.Add(guest); db.Matches.Add(match);
+        db.GroupAdmins.Add(new GroupAdminEntity { UserId = adminId, GroupId = group.Id });
+        await db.SaveChangesAsync();
+        var service = Service();
+        (await Sut(db, service, guest.UserId!.Value).CancelLinkedGuestInvite(group.Id, match.Id, guest.Id, CancellationToken.None))
+            .Should().BeOfType<ForbidResult>();
+        service.Verify(s => s.CancelLinkedGuestInviteAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        service.Setup(s => s.CancelLinkedGuestInviteAsync(group.Id, match.Id, guest.Id, adminId, It.IsAny<CancellationToken>())).ReturnsAsync(Result.Ok());
+        (await Sut(db, service, adminId).CancelLinkedGuestInvite(group.Id, match.Id, guest.Id, CancellationToken.None))
+            .Should().BeOfType<NoContentResult>();
+    }
+    [Fact]
     public async Task AdminCanInviteAnAlreadyIncludedGuestToOnlyOneMatch()
     {
         var adminId = Guid.NewGuid();

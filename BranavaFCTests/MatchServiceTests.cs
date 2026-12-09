@@ -21,6 +21,61 @@ namespace BranavaFC.Tests;
 public sealed class MatchServiceTests
 {
     [Fact]
+    public async Task CancellingConfirmedGuestPromotesWaitingPlayer()
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        db.GroupSettings.Add(new GroupSettingsEntity(group.Id, 1, 2, null, null, null));
+        var guest = new PlayerEntity("Convidado", Guid.NewGuid(), group.Id, 0, false, true);
+        guest.SetGuestGroupAccess(true);
+        db.Players.Add(guest);
+        await db.SaveChangesAsync();
+        var (match, players) = await SeedMatchAsync(db, group.Id, 2, MatchStatus.Acceptation, acceptAllInvites: false);
+        var sut = CreateSut(db, BuildRepoMock(db));
+        (await sut.InviteLinkedGuestAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None)).Success.Should().BeTrue();
+        (await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId!.Value, CancellationToken.None)).Success.Should().BeTrue();
+        (await sut.AcceptInviteAsync(group.Id, match.Id, players[0].Id, CancellationToken.None)).Success.Should().BeTrue();
+        (await sut.AcceptInviteAsync(group.Id, match.Id, players[1].Id, CancellationToken.None)).Success.Should().BeTrue();
+        (await db.MatchPlayers.SingleAsync(p => p.MatchId == match.Id && p.PlayerId == players[1].Id)).InviteResponse.Should().Be(InviteResponse.Waiting);
+
+        (await sut.CancelLinkedGuestInviteAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None)).Success.Should().BeTrue();
+        (await db.MatchPlayers.SingleAsync(p => p.MatchId == match.Id && p.PlayerId == players[1].Id)).InviteResponse.Should().Be(InviteResponse.Accepted);
+    }
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task CancellingGuestInviteRevokesAccessAndPreservesRejection(int response)
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        var guest = new PlayerEntity("Convidado", Guid.NewGuid(), group.Id, 0, false, true);
+        guest.SetGuestGroupAccess(true);
+        db.Players.Add(guest);
+        await db.SaveChangesAsync();
+        var sut = CreateSut(db, BuildRepoMock(db));
+        var match = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(1), "Campo");
+        (await sut.Create(group.Id, match, CancellationToken.None)).Success.Should().BeTrue();
+        (await sut.InviteLinkedGuestAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None)).Success.Should().BeTrue();
+        if (response == 1)
+            (await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId!.Value, CancellationToken.None)).Success.Should().BeTrue();
+        if (response == 2)
+            (await sut.RejectInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId!.Value, CancellationToken.None)).Success.Should().BeTrue();
+
+        (await sut.CancelLinkedGuestInviteAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None)).Success.Should().BeTrue();
+        var participant = match.Players.Single(p => p.PlayerId == guest.Id);
+        participant.InviteResponse.Should().Be(response == 2 ? InviteResponse.Rejected : InviteResponse.None);
+        var summary = (await sut.GetAcceptationAsync(group.Id, match.Id, CancellationToken.None)).Data!;
+        var entries = summary.PendingPlayers.Concat(summary.RejectedPlayers).Concat(summary.AcceptedPlayers);
+        entries.Should().ContainSingle(p => p.PlayerId == guest.Id && !p.HasMatchInvite);
+        (await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId!.Value, CancellationToken.None)).Status.Should().Be(ResultStatus.Forbidden);
+        (await sut.RejectInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId.Value, CancellationToken.None)).Status.Should().Be(ResultStatus.Forbidden);
+
+        (await sut.InviteLinkedGuestAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None)).Success.Should().BeTrue();
+        participant.InviteResponse.Should().Be(InviteResponse.None);
+        (await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId.Value, CancellationToken.None)).Success.Should().BeTrue();
+    }
+    [Fact]
     public async Task AdminCanAddExistingGuestWithoutAccountToMatch()
     {
         await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());

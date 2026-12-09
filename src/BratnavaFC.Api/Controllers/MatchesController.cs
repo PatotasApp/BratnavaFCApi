@@ -1070,6 +1070,17 @@ public class MatchesController : GroupAuthorizedController
         return ToResponse(result);
     }
 
+    [HttpDelete("group/{groupId:guid}/{matchId:guid}/guests/{playerId:guid}/invite")]
+    public async Task<IActionResult> CancelLinkedGuestInvite(Guid groupId, Guid matchId, Guid playerId, CancellationToken ct)
+    {
+        if (!await IsGroupAdminAsync(groupId, _db, ct)) return Forbid();
+        var adminId = GetCurrentUserId();
+        if (!adminId.HasValue) return Unauthorized();
+        var result = await _service.CancelLinkedGuestInviteAsync(groupId, matchId, playerId, adminId.Value, ct);
+        if (result.Success) await _realtime.MatchChangedAsync(groupId, matchId, "match.guest.invite.cancelled", ct);
+        return ToResponse(result);
+    }
+
     [HttpPost("group/{groupId:guid}/{matchId:guid}/guests")]
     public async Task<IActionResult> AddGuestToMatch(
         Guid groupId,
