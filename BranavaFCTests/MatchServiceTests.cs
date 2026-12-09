@@ -20,6 +20,42 @@ namespace BranavaFC.Tests;
 
 public sealed class MatchServiceTests
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task CreateMatchSelectsTwoDistinctActiveColorsWhenAvailable(int count)
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        var colors = Enumerable.Range(0, count).Select(i => new TeamColorEntity(group.Id, $"Cor {i}", $"#{i:X6}")).ToList();
+        var inactive = new TeamColorEntity(group.Id, "Inativa", "#999999");
+        inactive.Inactivate();
+        var otherGroupColor = new TeamColorEntity(Guid.NewGuid(), "Outra patota", "#888888");
+        db.TeamColors.AddRange(colors);
+        db.TeamColors.AddRange(inactive, otherGroupColor);
+        await db.SaveChangesAsync();
+        var sut = CreateSut(db, BuildRepoMock(db));
+        var match = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(1), "Campo");
+
+        (await sut.Create(group.Id, match, CancellationToken.None)).Success.Should().BeTrue();
+        var saved = await db.Matches.AsNoTracking().SingleAsync(m => m.Id == match.Id);
+        if (count < 2)
+        {
+            saved.TeamAColorId.Should().BeNull();
+            saved.TeamBColorId.Should().BeNull();
+        }
+        else
+        {
+            var ids = colors.Select(c => c.Id).ToList();
+            saved.TeamAColorId.HasValue.Should().BeTrue();
+            saved.TeamBColorId.HasValue.Should().BeTrue();
+            ids.Should().Contain(saved.TeamAColorId!.Value);
+            ids.Should().Contain(saved.TeamBColorId!.Value);
+            saved.TeamAColorId.Value.Should().NotBe(saved.TeamBColorId.Value);
+        }
+    }
     [Fact]
     public async Task CancellingConfirmedGuestPromotesWaitingPlayer()
     {
@@ -875,6 +911,9 @@ public sealed class MatchServiceTests
 
         var reloaded = await db.Matches.AsNoTracking().FirstAsync(m => m.Id == match.Id);
         reloaded.Status.Should().Be(MatchStatus.Started);
+        reloaded.GameClockRunningSinceUtc.Should().Be(reloaded.ActualStartTime);
+        reloaded.GameClockRunningSinceUtc.Should().NotBeNull();
+        reloaded.GetGameClockElapsedSeconds(reloaded.ActualStartTime!.Value.AddSeconds(30)).Should().Be(30);
     }
 
     [Fact]

@@ -268,6 +268,7 @@ public class MatchEntity : BaseEntity
 
         ActualStartTime = DateTime.UtcNow;
         Status = MatchStatus.Started;
+        PlayGameClock(ActualStartTime.Value);
     }
 
     public void End()
@@ -346,6 +347,17 @@ public class MatchEntity : BaseEntity
 
         TeamAColorId = a;
         TeamBColorId = b;
+    }
+
+    public void SetInitialTeamColorsRandomly(IReadOnlyList<TeamColorEntity> colors)
+    {
+        EnsureStatus(MatchStatus.Created, "As cores iniciais so podem ser definidas na criacao da partida.");
+        if (TeamAColorId.HasValue || TeamBColorId.HasValue || colors.Count < 2) return;
+        var first = Random.Shared.Next(colors.Count);
+        var second = Random.Shared.Next(colors.Count - 1);
+        if (second >= first) second++;
+        TeamAColorId = colors[first].Id;
+        TeamBColorId = colors[second].Id;
     }
 
     public VoteEntity CreateVote(Guid voterMatchPlayerId, Guid votedMatchPlayerId)

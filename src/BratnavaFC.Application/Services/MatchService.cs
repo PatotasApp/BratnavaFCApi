@@ -299,6 +299,10 @@ public sealed class MatchService : IMatchService
                 $"Limite de {MatchConstants.MaxSimultaneousActiveMatches} partidas simultâneas atingido. " +
                 "Finalize uma partida antes de criar outra.");
 
+        var colors = await _context.TeamColors.AsNoTracking()
+            .Where(c => c.GroupId == groupId && c.IsActive)
+            .ToListAsync(ct);
+        match.SetInitialTeamColorsRandomly(colors);
         _repository.Add(match);
 
         await SyncPlayersFromGroupCoreAsync(groupId, match, ct);
