@@ -39,6 +39,7 @@ public sealed class GroupSettingsService : IGroupSettingsService
             return Result<GroupSettingsDto>.Ok(new GroupSettingsDto
             {
                 GroupId = groupId,
+                ReplayCaptureEnabled = ReplayCapturePolicy.IsEnabled(groupId),
                 GroupCity = groupCity,
                 MinPlayers = 5,
                 MaxPlayers = 6,
@@ -213,6 +214,7 @@ public sealed class GroupSettingsService : IGroupSettingsService
         string? groupCity = null) => new()
     {
         GroupId = e.GroupId,
+        ReplayCaptureEnabled = ReplayCapturePolicy.IsEnabled(e.GroupId),
         GroupCity = groupCity,
         MinPlayers = e.MinPlayers,
         MaxPlayers = e.MaxPlayers,

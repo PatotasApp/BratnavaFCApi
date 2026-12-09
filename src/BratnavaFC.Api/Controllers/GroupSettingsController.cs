@@ -24,7 +24,19 @@ public sealed class GroupSettingsController : GroupAuthorizedController
     public async Task<IActionResult> Get(Guid groupId, CancellationToken ct)
     {
         var result = await _service.GetAsync(groupId, ct);
-        return ToResponse(result);
+        if (!result.Success) return ToResponse(result);
+        // As versões publicadas do app leem esse indicador na raiz; clientes
+        // que usam o envelope continuam recebendo os mesmos dados em "data".
+        return Ok(new
+        {
+            result.Success,
+            result.Data,
+            result.Message,
+            result.Error,
+            result.Errors,
+            result.Status,
+            ReplayCaptureEnabled = result.Data?.ReplayCaptureEnabled ?? false,
+        });
     }
 
     [HttpPut("group/{groupId:guid}")]
