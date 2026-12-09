@@ -2586,13 +2586,18 @@ public sealed class MatchService : IMatchService
         if (match is null) return Result.Fail("Partida não encontrada.", ResultStatus.NotFound);
         if (match.Status != MatchStatus.Acceptation) return Result.Fail("A partida não está aceitando convites.");
         var player = await _context.Players.FirstOrDefaultAsync(p => p.Id == playerId && p.GroupId == groupId &&
-            p.IsGuest && p.UserId != null && p.GuestHasGroupAccess && p.Status == Status.Active, ct);
+            p.IsGuest && (p.UserId == null || p.GuestHasGroupAccess) && p.Status == Status.Active, ct);
         if (player is null) return Result.Fail("Convidado não encontrado.", ResultStatus.NotFound);
         if (!match.Players.Any(p => p.PlayerId == playerId))
         {
             var participant = new MatchPlayerEntity(player.Id);
             match.AddPlayer(participant, player);
             _context.MatchPlayers.Add(participant);
+        }
+        if (!player.UserId.HasValue)
+        {
+            await _context.SaveChangesAsync(ct);
+            return await AcceptInviteAsync(groupId, matchId, player.Id, ct, adminId);
         }
         var invited = await GuestMatchInvitations.MatchIdsAsync(_context, groupId, player.Id, player.UserId!.Value, ct);
         if (invited.Contains(matchId))
