@@ -72,6 +72,7 @@ public interface IMatchService
 
     Task<Result> AddGuestToMatchAsync(Guid groupId, Guid matchId, AddGuestToMatchDto dto, CancellationToken ct);
     Task<Result> InviteLinkedGuestAsync(Guid groupId, Guid matchId, Guid playerId, Guid adminId, CancellationToken ct);
+    Task<Result> CancelLinkedGuestInviteAsync(Guid groupId, Guid matchId, Guid playerId, Guid adminId, CancellationToken ct);
 
     Task<Result<IReadOnlyList<PlayerRecentMatchDto>>> GetPlayerRecentMatchesAsync(
         Guid groupId,
