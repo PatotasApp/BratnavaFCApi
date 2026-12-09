@@ -45,7 +45,8 @@ public sealed class MatchServiceTests
         db.Players.Add(guest);
         await db.SaveChangesAsync();
         var repo = BuildRepoMock(db);
-        var sut = CreateSut(db, repo);
+        var push = new Mock<IPushService>();
+        var sut = new MatchService(db, repo.Object, push.Object, Mock.Of<IReplayUrlService>(), Mock.Of<IBetService>(), Mock.Of<INotificationScheduler>(), TestImageStorage.Create());
         var match = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(1), "Campo");
         var created = await sut.Create(group.Id, match, CancellationToken.None);
         created.Success.Should().BeTrue(created.Error);
@@ -59,6 +60,9 @@ public sealed class MatchServiceTests
 
         var invite = await sut.InviteLinkedGuestAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None);
         invite.Success.Should().BeTrue(invite.Error);
+        push.Verify(p => p.SendDataOnlyToUsersAsync(It.Is<List<Guid>>(ids => ids.Contains(guest.UserId!.Value)),
+            It.Is<Dictionary<string, string>>(data => data["type"] == "match_invite" && data["matchId"] == match.Id.ToString()),
+            group.Id, It.IsAny<CancellationToken>()), Times.Once);
         db.ParticipationActionHistory.Should().ContainSingle(h => h.SubjectId == match.Id && h.PlayerId == guest.Id && h.Action == GuestMatchInvitations.Action);
         summary = await sut.GetAcceptationAsync(group.Id, match.Id, CancellationToken.None);
         summary.Data!.PendingPlayers.Should().ContainSingle(p => p.PlayerId == guest.Id && p.HasMatchInvite);
