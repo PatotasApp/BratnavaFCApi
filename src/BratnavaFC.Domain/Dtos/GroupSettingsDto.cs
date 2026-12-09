@@ -21,6 +21,7 @@ public sealed class GroupSettingsDto
     public TimeSpan? DefaultKickoffTime { get; init; }
 
     public bool IsPersisted { get; init; }
+    public bool ReplayCaptureEnabled { get; init; }
 
     // ── Ícones configuráveis ─────────────────────────────────────────────────
     public string? GoalIcon       { get; init; }
