@@ -70,9 +70,12 @@ public sealed class MatchServiceTests
         entries.Should().ContainSingle(p => p.PlayerId == guest.Id && !p.HasMatchInvite);
         (await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId!.Value, CancellationToken.None)).Status.Should().Be(ResultStatus.Forbidden);
         (await sut.RejectInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId.Value, CancellationToken.None)).Status.Should().Be(ResultStatus.Forbidden);
+        (await sut.AcceptInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, guest.UserId.Value)).Status.Should().Be(ResultStatus.Forbidden);
+        (await sut.RejectInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, guest.UserId.Value)).Status.Should().Be(ResultStatus.Forbidden);
 
         (await sut.InviteLinkedGuestAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None)).Success.Should().BeTrue();
         participant.InviteResponse.Should().Be(InviteResponse.None);
+        (await sut.AcceptInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, guest.UserId.Value)).Success.Should().BeTrue();
         (await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId.Value, CancellationToken.None)).Success.Should().BeTrue();
     }
     [Fact]
