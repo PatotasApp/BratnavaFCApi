@@ -201,6 +201,13 @@ public sealed class PaymentController : GroupAuthorizedController
         return ToResponse(result);
     }
 
+    [HttpDelete("extra-charges/{chargeId:guid}/players/{playerId:guid}")]
+    public async Task<IActionResult> RemoveExtraChargePlayer(Guid groupId, Guid chargeId, Guid playerId, CancellationToken ct)
+    {
+        if (!await IsFinanceiroForGroupAsync(groupId, _db, ct)) return Forbid();
+        return ToResponse(await _payments.RemoveExtraChargePlayerAsync(groupId, chargeId, playerId, ct));
+    }
+
     /// <summary>Admin ou o próprio jogador: atualiza o status de pagamento de uma cobrança extra.</summary>
     [HttpPut("extra-charges/{chargeId:guid}/players/{playerId:guid}")]
     public async Task<IActionResult> UpsertExtraChargePayment(

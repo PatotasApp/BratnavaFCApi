@@ -29,6 +29,7 @@ public interface IPaymentService
         CancellationToken ct = default);
     Task<Result<ExtraChargeDto>> CreateEventChargeAsync(Guid groupId, Guid eventId, CreateEventChargeDto dto, Guid adminId, CancellationToken ct = default);
 
+    Task<Result> RemoveExtraChargePlayerAsync(Guid groupId, Guid chargeId, Guid playerId, CancellationToken ct = default);
     Task<Result> CancelExtraChargeAsync(Guid groupId, Guid chargeId, CancellationToken ct = default);
     Task<Result<ExtraChargeDto>> ReactivateExtraChargeAsync(Guid groupId, Guid chargeId, CancellationToken ct = default);
     Task<Result<ExtraChargeDto>> UpdateExtraChargeDetailsAsync(Guid groupId, Guid chargeId, UpdateExtraChargeDetailsDto dto, CancellationToken ct = default);

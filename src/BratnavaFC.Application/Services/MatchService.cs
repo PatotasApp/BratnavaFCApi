@@ -542,16 +542,9 @@ public sealed class MatchService : IMatchService
 
         if (matchPlayer.Player is { IsGuest: true, UserId: not null } guest)
         {
-            if (performedByAdmin && accept)
-                _context.ParticipationActionHistory.Add(new ParticipationActionHistoryEntity(
-                    groupId, "match", matchId, guest.Id, GuestMatchInvitations.Action,
-                    performedByUserId: performedByUserId, performedByAdmin: true));
-            else if (!performedByAdmin)
-            {
-                var invited = await GuestMatchInvitations.MatchIdsAsync(_context, groupId, guest.Id, guest.UserId.Value, ct);
-                if (!invited.Contains(matchId))
-                    return Result.Fail("Você não foi convidado para esta partida.", ResultStatus.Forbidden);
-            }
+            var invited = await GuestMatchInvitations.MatchIdsAsync(_context, groupId, guest.Id, guest.UserId.Value, ct);
+            if (!invited.Contains(matchId))
+                return Result.Fail("O jogador não foi convidado para esta partida.", ResultStatus.Forbidden);
         }
 
         MatchPlayerEntity? promoted = null;

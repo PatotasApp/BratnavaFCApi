@@ -55,6 +55,10 @@ public sealed class MatchServiceTests
         var blocked = await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId!.Value, CancellationToken.None);
         blocked.Success.Should().BeFalse();
         blocked.Status.Should().Be(ResultStatus.Forbidden);
+        var adminAccepted = await sut.AcceptInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, Guid.NewGuid());
+        adminAccepted.Status.Should().Be(ResultStatus.Forbidden);
+        var adminRejected = await sut.RejectInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, Guid.NewGuid());
+        adminRejected.Status.Should().Be(ResultStatus.Forbidden);
         var summary = await sut.GetAcceptationAsync(group.Id, match.Id, CancellationToken.None);
         summary.Data!.PendingPlayers.Should().ContainSingle(p => p.PlayerId == guest.Id && !p.HasMatchInvite);
 
