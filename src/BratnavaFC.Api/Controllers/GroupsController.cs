@@ -93,9 +93,10 @@ public class GroupsController : GroupAuthorizedController
     public async Task<IActionResult> GetAllGroupsAsync(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
+        [FromQuery] string? sort = null,
         CancellationToken cancellationToken = default)
     {
-        var result = await _groupService.GetAllGroupsAsync(page, pageSize, cancellationToken);
+        var result = await _groupService.GetAllGroupsAsync(page, pageSize, cancellationToken, sort);
         return ToResponse(result);
     }
 
