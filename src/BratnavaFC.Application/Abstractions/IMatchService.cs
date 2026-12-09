@@ -71,6 +71,7 @@ public interface IMatchService
     Task<Result<PagedResultDto<MatchHistoryItemDto>>> GetHistoryAsync(Guid groupId, int take, int skip, CancellationToken cancellationToken, Guid? playerId = null, bool includeChampionships = false);
 
     Task<Result> AddGuestToMatchAsync(Guid groupId, Guid matchId, AddGuestToMatchDto dto, CancellationToken ct);
+    Task<Result> InviteLinkedGuestAsync(Guid groupId, Guid matchId, Guid playerId, Guid adminId, CancellationToken ct);
 
     Task<Result<IReadOnlyList<PlayerRecentMatchDto>>> GetPlayerRecentMatchesAsync(
         Guid groupId,

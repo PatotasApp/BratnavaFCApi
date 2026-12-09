@@ -592,6 +592,20 @@ public sealed class MatchService : IMatchService
         if (matchPlayer is null)
             return Result.Fail("Jogador não encontrado nesta partida.", ResultStatus.NotFound);
 
+        if (matchPlayer.Player is { IsGuest: true, UserId: not null } guest)
+        {
+            if (performedByAdmin && accept)
+                _context.ParticipationActionHistory.Add(new ParticipationActionHistoryEntity(
+                    groupId, "match", matchId, guest.Id, GuestMatchInvitations.Action,
+                    performedByUserId: performedByUserId, performedByAdmin: true));
+            else if (!performedByAdmin)
+            {
+                var invited = await GuestMatchInvitations.MatchIdsAsync(_context, groupId, guest.Id, guest.UserId.Value, ct);
+                if (!invited.Contains(matchId))
+                    return Result.Fail("Você não foi convidado para esta partida.", ResultStatus.Forbidden);
+            }
+        }
+
         MatchPlayerEntity? promoted = null;
         string action;
 
@@ -1670,6 +1684,19 @@ public sealed class MatchService : IMatchService
         if (matchData is null)
             return Result<MatchAcceptationDto>.Fail("Partida não encontrada.", ResultStatus.NotFound);
 
+        var invitedPlayerIds = (await _context.ParticipationActionHistory.AsNoTracking()
+            .Where(h => h.GroupId == groupId && h.SubjectType == "match" && h.SubjectId == matchId && h.PerformedByAdmin &&
+                (h.Action == GuestMatchInvitations.Action || h.Action == "accepted" || h.Action == "waiting"))
+            .Select(h => h.PlayerId).ToListAsync(ct)).ToHashSet();
+        var applications = await _context.MatchApplications.AsNoTracking()
+            .Where(a => a.GroupId == groupId && a.MatchId == matchId &&
+                (a.Status == MatchApplicationStatus.PendingPlayer || a.Status == MatchApplicationStatus.Accepted))
+            .Select(a => new { a.UserId, a.GuestPlayerId }).ToListAsync(ct);
+        foreach (var player in matchData.Players)
+            player.HasMatchInvite = !player.IsGuest || invitedPlayerIds.Contains(player.PlayerId) ||
+                (player.UserId.HasValue && applications.Any(a => a.UserId == player.UserId &&
+                    (a.GuestPlayerId == null || a.GuestPlayerId == player.PlayerId)));
+
         var settings = await _context.GroupSettings
             .AsNoTracking()
             .Where(s => s.GroupId == groupId)
@@ -2552,6 +2579,44 @@ public sealed class MatchService : IMatchService
 
     // ── Adicionar convidado direto na partida (status Acceptation) ─────────────
 
+    public async Task<Result> InviteLinkedGuestAsync(Guid groupId, Guid matchId, Guid playerId, Guid adminId, CancellationToken ct)
+    {
+        var match = await _context.Matches.Include(m => m.Players)
+            .FirstOrDefaultAsync(m => m.Id == matchId && m.GroupId == groupId, ct);
+        if (match is null) return Result.Fail("Partida não encontrada.", ResultStatus.NotFound);
+        if (match.Status != MatchStatus.Acceptation) return Result.Fail("A partida não está aceitando convites.");
+        var player = await _context.Players.FirstOrDefaultAsync(p => p.Id == playerId && p.GroupId == groupId &&
+            p.IsGuest && p.UserId != null && p.GuestHasGroupAccess && p.Status == Status.Active, ct);
+        if (player is null) return Result.Fail("Convidado não encontrado.", ResultStatus.NotFound);
+        if (!match.Players.Any(p => p.PlayerId == playerId))
+        {
+            var participant = new MatchPlayerEntity(player.Id);
+            match.AddPlayer(participant, player);
+            _context.MatchPlayers.Add(participant);
+        }
+        var invited = await GuestMatchInvitations.MatchIdsAsync(_context, groupId, player.Id, player.UserId!.Value, ct);
+        if (invited.Contains(matchId))
+        {
+            await _context.SaveChangesAsync(ct);
+            return Result.Ok("Convidado já incluído.");
+        }
+        _context.ParticipationActionHistory.Add(new ParticipationActionHistoryEntity(groupId, "match", matchId, playerId,
+            GuestMatchInvitations.Action, performedByUserId: adminId, performedByAdmin: true));
+        await _context.SaveChangesAsync(ct);
+        try
+        {
+            await _push.SendDataOnlyToUsersAsync([player.UserId.Value], new Dictionary<string, string>
+            {
+                ["type"] = "match_invite", ["groupId"] = groupId.ToString(), ["matchId"] = matchId.ToString(),
+                ["title"] = "Convite para partida",
+                ["body"] = NotificationContentFormatter.MatchInviteBody(match.PlayedAt, match.PlaceName),
+                ["playedAt"] = match.PlayedAt.ToString("O"), ["placeName"] = match.PlaceName,
+            }, groupId, ct);
+        }
+        catch { /* O convite já foi salvo; a notificação é secundária. */ }
+        return Result.Ok("Convite enviado.");
+    }
+
     public async Task<Result> AddGuestToMatchAsync(Guid groupId, Guid matchId, AddGuestToMatchDto dto, CancellationToken ct)
     {
         var match = await _context.Matches
@@ -2603,7 +2668,7 @@ public sealed class MatchService : IMatchService
             var newUserIds = await _context.MatchPlayers
                 .AsNoTracking()
                 .Where(mp => mp.MatchId == matchId && !previousPlayerIds.Contains(mp.PlayerId))
-                .Join(_context.Players.Where(p => p.UserId != null && (!p.IsGuest || p.GuestHasGroupAccess)),
+                .Join(_context.Players.Where(p => p.UserId != null && !p.IsGuest),
                       mp => mp.PlayerId, p => p.Id,
                       (mp, p) => p.UserId!.Value)
                 .Distinct()

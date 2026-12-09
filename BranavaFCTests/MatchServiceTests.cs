@@ -20,6 +20,42 @@ namespace BranavaFC.Tests;
 
 public sealed class MatchServiceTests
 {
+    [Fact]
+    public async Task GuestIsIncludedButCannotRespondUntilInvitedToThatMatch()
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        var guest = new PlayerEntity("Convidado", Guid.NewGuid(), group.Id, 0, false, true);
+        guest.SetGuestGroupAccess(true);
+        db.Players.Add(guest);
+        await db.SaveChangesAsync();
+        var repo = BuildRepoMock(db);
+        var sut = CreateSut(db, repo);
+        var match = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(1), "Campo");
+        var created = await sut.Create(group.Id, match, CancellationToken.None);
+        created.Success.Should().BeTrue(created.Error);
+        match.Players.Should().ContainSingle(p => p.PlayerId == guest.Id);
+
+        var blocked = await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId!.Value, CancellationToken.None);
+        blocked.Success.Should().BeFalse();
+        blocked.Status.Should().Be(ResultStatus.Forbidden);
+        var summary = await sut.GetAcceptationAsync(group.Id, match.Id, CancellationToken.None);
+        summary.Data!.PendingPlayers.Should().ContainSingle(p => p.PlayerId == guest.Id && !p.HasMatchInvite);
+
+        var invite = await sut.InviteLinkedGuestAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None);
+        invite.Success.Should().BeTrue(invite.Error);
+        db.ParticipationActionHistory.Should().ContainSingle(h => h.SubjectId == match.Id && h.PlayerId == guest.Id && h.Action == GuestMatchInvitations.Action);
+        summary = await sut.GetAcceptationAsync(group.Id, match.Id, CancellationToken.None);
+        summary.Data!.PendingPlayers.Should().ContainSingle(p => p.PlayerId == guest.Id && p.HasMatchInvite);
+        var accepted = await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId.Value, CancellationToken.None);
+        accepted.Success.Should().BeTrue(accepted.Error);
+        var otherMatch = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(2), "Outro campo");
+        (await sut.Create(group.Id, otherMatch, CancellationToken.None)).Success.Should().BeTrue();
+        var otherResponse = await sut.AcceptInviteAsPlayerAsync(group.Id, otherMatch.Id, guest.Id, guest.UserId.Value, CancellationToken.None);
+        otherResponse.Success.Should().BeFalse();
+        otherResponse.Status.Should().Be(ResultStatus.Forbidden);
+    }
+
     private static Mock<IRepositoryBase<MatchEntity>> BuildRepoMock(AppDbContext db)
     {
         var repo = new Mock<IRepositoryBase<MatchEntity>>(MockBehavior.Strict);

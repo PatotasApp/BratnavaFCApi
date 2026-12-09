@@ -1062,6 +1062,17 @@ public class MatchesController : GroupAuthorizedController
         return Ok(items);
     }
 
+    [HttpPost("group/{groupId:guid}/{matchId:guid}/guests/{playerId:guid}/invite")]
+    public async Task<IActionResult> InviteLinkedGuest(Guid groupId, Guid matchId, Guid playerId, CancellationToken ct)
+    {
+        if (!await IsGroupAdminAsync(groupId, _db, ct)) return Forbid();
+        var adminId = GetCurrentUserId();
+        if (!adminId.HasValue) return Unauthorized();
+        var result = await _service.InviteLinkedGuestAsync(groupId, matchId, playerId, adminId.Value, ct);
+        if (result.Success) await _realtime.MatchChangedAsync(groupId, matchId, "match.guest.invited", ct);
+        return ToResponse(result);
+    }
+
     [HttpPost("group/{groupId:guid}/{matchId:guid}/guests")]
     public async Task<IActionResult> AddGuestToMatch(
         Guid groupId,
