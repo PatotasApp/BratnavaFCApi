@@ -592,7 +592,8 @@ public sealed class MatchService : IMatchService
         if (matchPlayer is null)
             return Result.Fail("Jogador não encontrado nesta partida.", ResultStatus.NotFound);
 
-        if (!performedByAdmin && matchPlayer.Player is { IsGuest: true, UserId: not null } guest)
+        if (matchPlayer.Player is { IsGuest: true, UserId: not null } guest &&
+            (!performedByAdmin || performedByUserId == guest.UserId))
         {
             var invited = await GuestMatchInvitations.MatchIdsAsync(_context, groupId, guest.Id, guest.UserId.Value, ct);
             if (!invited.Contains(matchId))
