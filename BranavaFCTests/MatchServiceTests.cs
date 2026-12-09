@@ -55,10 +55,6 @@ public sealed class MatchServiceTests
         var blocked = await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId!.Value, CancellationToken.None);
         blocked.Success.Should().BeFalse();
         blocked.Status.Should().Be(ResultStatus.Forbidden);
-        var adminAccepted = await sut.AcceptInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, Guid.NewGuid());
-        adminAccepted.Status.Should().Be(ResultStatus.Forbidden);
-        var adminRejected = await sut.RejectInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, Guid.NewGuid());
-        adminRejected.Status.Should().Be(ResultStatus.Forbidden);
         var summary = await sut.GetAcceptationAsync(group.Id, match.Id, CancellationToken.None);
         summary.Data!.PendingPlayers.Should().ContainSingle(p => p.PlayerId == guest.Id && !p.HasMatchInvite);
 
@@ -77,6 +73,32 @@ public sealed class MatchServiceTests
         var otherResponse = await sut.AcceptInviteAsPlayerAsync(group.Id, otherMatch.Id, guest.Id, guest.UserId.Value, CancellationToken.None);
         otherResponse.Success.Should().BeFalse();
         otherResponse.Status.Should().Be(ResultStatus.Forbidden);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task AdminCanRespondForGuestWithOrWithoutAccount(bool hasAccount, bool accept)
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        var guest = new PlayerEntity("Convidado", hasAccount ? Guid.NewGuid() : null, group.Id, 0, false, true);
+        if (hasAccount) guest.SetGuestGroupAccess(true);
+        db.Players.Add(guest);
+        await db.SaveChangesAsync();
+        var sut = CreateSut(db, BuildRepoMock(db));
+        var match = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(1), "Campo");
+        (await sut.Create(group.Id, match, CancellationToken.None)).Success.Should().BeTrue();
+
+        var result = accept
+            ? await sut.AcceptInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, Guid.NewGuid())
+            : await sut.RejectInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, Guid.NewGuid());
+
+        result.Success.Should().BeTrue(result.Error);
+        match.Players.Should().ContainSingle(p => p.PlayerId == guest.Id &&
+            p.InviteResponse == (accept ? InviteResponse.Accepted : InviteResponse.Rejected));
     }
 
     private static Mock<IRepositoryBase<MatchEntity>> BuildRepoMock(AppDbContext db)
