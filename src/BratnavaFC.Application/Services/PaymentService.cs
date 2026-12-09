@@ -548,6 +548,14 @@ public sealed class PaymentService : IPaymentService
         if (charge is null)
             return Result<ExtraChargeDto>.Fail("Cobrança extra não encontrada.", ResultStatus.NotFound);
 
+        if (dto.Amount.HasValue && dto.Amount.Value != charge.Amount)
+        {
+            if (charge.Payments.Any(p => p.Status == PaymentStatus.Paid))
+                return Result<ExtraChargeDto>.Fail("Não é possível alterar o valor de uma cobrança que já tem pagamentos.", ResultStatus.Conflict);
+            if (dto.Amount.Value <= 0 || charge.Payments.Any(p => p.Discount >= dto.Amount.Value * (p.EventIncludesPlayer.HasValue ? (p.EventIncludesPlayer.Value ? 1 : 0) + (p.EventGuestCount ?? 0) : 1)))
+                return Result<ExtraChargeDto>.Fail("O valor deve ser maior que zero e que os descontos aplicados.");
+            foreach (var payment in charge.Payments) payment.UpdateChargeAmount(dto.Amount.Value);
+        }
         try { charge.UpdateDetails(dto.Name, dto.Description, dto.Amount); }
         catch (InvalidOperationException ex)
         { return Result<ExtraChargeDto>.Fail(ex.Message, ResultStatus.BadRequest); }
@@ -666,6 +674,29 @@ public sealed class PaymentService : IPaymentService
                 groupId: groupId);
         }
         catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar desconto da cobrança {ChargeName} no grupo {GroupId}.", chargeName, groupId); }
+    }
+
+    public async Task<Result> RemoveExtraChargePlayerAsync(Guid groupId, Guid chargeId, Guid playerId, CancellationToken ct = default)
+    {
+        var payment = await _context.ExtraChargePayments.Include(p => p.ExtraCharge)
+            .FirstOrDefaultAsync(p => p.GroupId == groupId && p.ExtraChargeId == chargeId && p.PlayerId == playerId, ct);
+        if (payment is null) return Result.Fail("Participante não encontrado.", ResultStatus.NotFound);
+        if (payment.Status != PaymentStatus.Pending)
+            return Result.Fail("Somente cobranças pendentes podem ser removidas. Desfaça o pagamento primeiro.", ResultStatus.Conflict);
+        if (payment.ExtraCharge?.IsCancelled == true) return Result.Fail("Cobrança cancelada.");
+        if (_context.Database.IsRelational())
+        {
+            var removed = await _context.ExtraChargePayments
+                .Where(p => p.Id == payment.Id && p.Status == PaymentStatus.Pending && !p.ExtraCharge!.IsCancelled)
+                .ExecuteDeleteAsync(ct);
+            if (removed == 0) return Result.Fail("O pagamento foi alterado. Atualize a tela e tente novamente.", ResultStatus.Conflict);
+        }
+        else
+        {
+            _context.ExtraChargePayments.Remove(payment);
+            await _context.SaveChangesAsync(ct);
+        }
+        return Result.Ok("Participante retirado da cobrança.");
     }
 
     public async Task<Result> UpsertExtraChargePaymentAsync(
