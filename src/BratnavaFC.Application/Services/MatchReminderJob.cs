@@ -41,7 +41,7 @@ public sealed class MatchReminderJob : IMatchReminderJob
             return;
         }
 
-        // Apenas jogadores reais (não-convidados, com UserId) que ainda não responderam
+        // Membros pendentes e convidados que receberam convite para esta partida.
         var pendingUserIds = match.Players
             .Where(mp =>
                 mp.InviteResponse == InviteResponse.None &&
@@ -50,6 +50,15 @@ public sealed class MatchReminderJob : IMatchReminderJob
             .Select(mp => mp.Player!.UserId!.Value)
             .Distinct()
             .ToList();
+
+        foreach (var guest in match.Players.Where(mp => mp.InviteResponse == InviteResponse.None &&
+            mp.Player is { IsGuest: true, UserId: not null, GuestHasGroupAccess: true }))
+        {
+            var player = guest.Player!;
+            var invited = await GuestMatchInvitations.MatchIdsAsync(_db, groupId, player.Id, player.UserId!.Value, ct);
+            if (invited.Contains(matchId) && !pendingUserIds.Contains(player.UserId.Value))
+                pendingUserIds.Add(player.UserId.Value);
+        }
 
         if (pendingUserIds.Count == 0)
         {

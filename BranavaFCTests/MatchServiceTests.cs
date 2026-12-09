@@ -20,6 +20,61 @@ namespace BranavaFC.Tests;
 
 public sealed class MatchServiceTests
 {
+    [Fact]
+    public async Task AdminCanAddExistingGuestWithoutAccountToMatch()
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        var guest = new PlayerEntity("Convidado sem conta", null, group.Id, 0, false, true);
+        db.Players.Add(guest); await db.SaveChangesAsync();
+        var sut = CreateSut(db, BuildRepoMock(db));
+        var match = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(1), "Campo");
+        (await sut.Create(group.Id, match, CancellationToken.None)).Success.Should().BeTrue();
+        var result = await sut.InviteLinkedGuestAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None);
+        result.Success.Should().BeTrue(result.Error);
+        match.Players.Should().ContainSingle(p => p.PlayerId == guest.Id && p.InviteResponse == InviteResponse.Accepted);
+    }
+
+    [Fact]
+    public async Task GuestIsIncludedButCannotRespondUntilInvitedToThatMatch()
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        var guest = new PlayerEntity("Convidado", Guid.NewGuid(), group.Id, 0, false, true);
+        guest.SetGuestGroupAccess(true);
+        db.Players.Add(guest);
+        await db.SaveChangesAsync();
+        var repo = BuildRepoMock(db);
+        var push = new Mock<IPushService>();
+        var sut = new MatchService(db, repo.Object, push.Object, Mock.Of<IReplayUrlService>(), Mock.Of<IBetService>(), Mock.Of<INotificationScheduler>(), TestImageStorage.Create());
+        var match = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(1), "Campo");
+        var created = await sut.Create(group.Id, match, CancellationToken.None);
+        created.Success.Should().BeTrue(created.Error);
+        match.Players.Should().ContainSingle(p => p.PlayerId == guest.Id);
+
+        var blocked = await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId!.Value, CancellationToken.None);
+        blocked.Success.Should().BeFalse();
+        blocked.Status.Should().Be(ResultStatus.Forbidden);
+        var summary = await sut.GetAcceptationAsync(group.Id, match.Id, CancellationToken.None);
+        summary.Data!.PendingPlayers.Should().ContainSingle(p => p.PlayerId == guest.Id && !p.HasMatchInvite);
+
+        var invite = await sut.InviteLinkedGuestAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None);
+        invite.Success.Should().BeTrue(invite.Error);
+        push.Verify(p => p.SendDataOnlyToUsersAsync(It.Is<List<Guid>>(ids => ids.Contains(guest.UserId!.Value)),
+            It.Is<Dictionary<string, string>>(data => data["type"] == "match_invite" && data["matchId"] == match.Id.ToString()),
+            group.Id, It.IsAny<CancellationToken>()), Times.Once);
+        db.ParticipationActionHistory.Should().ContainSingle(h => h.SubjectId == match.Id && h.PlayerId == guest.Id && h.Action == GuestMatchInvitations.Action);
+        summary = await sut.GetAcceptationAsync(group.Id, match.Id, CancellationToken.None);
+        summary.Data!.PendingPlayers.Should().ContainSingle(p => p.PlayerId == guest.Id && p.HasMatchInvite);
+        var accepted = await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId.Value, CancellationToken.None);
+        accepted.Success.Should().BeTrue(accepted.Error);
+        var otherMatch = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(2), "Outro campo");
+        (await sut.Create(group.Id, otherMatch, CancellationToken.None)).Success.Should().BeTrue();
+        var otherResponse = await sut.AcceptInviteAsPlayerAsync(group.Id, otherMatch.Id, guest.Id, guest.UserId.Value, CancellationToken.None);
+        otherResponse.Success.Should().BeFalse();
+        otherResponse.Status.Should().Be(ResultStatus.Forbidden);
+    }
+
     private static Mock<IRepositoryBase<MatchEntity>> BuildRepoMock(AppDbContext db)
     {
         var repo = new Mock<IRepositoryBase<MatchEntity>>(MockBehavior.Strict);
