@@ -301,7 +301,7 @@ public class GroupService : IGroupService
                 .Where(p => p.GroupId == groupId)
                 .ToListAsync(cancellationToken);
 
-            var players = allPlayers.Select(p => new Domain.Dtos.Players.PlayerDto(p.Id, p.Name, p.UserId, p.User?.UserName, p.SkillPoints, p.IsGoalkeeper, p.IsGuest, p.Status, p.GuestStarRating, p.AttackRating, p.DefenseRating, p.OverallRating, PhotoUrl(p.User), p.FootworkRating, p.ReflexRating, p.PositioningRating)).ToList();
+            var players = allPlayers.Select(p => new Domain.Dtos.Players.PlayerDto(p.Id, p.Name, p.UserId, p.User?.UserName, p.SkillPoints, p.IsGoalkeeper, p.IsGuest, p.Status, p.GuestStarRating, p.AttackRating, p.DefenseRating, p.OverallRating, PhotoUrl(p.User), p.FootworkRating, p.ReflexRating, p.PositioningRating, p.GuestHasGroupAccess)).ToList();
 
             var adminUserIds      = group.Admins.Select(x => x.UserId).ToArray();
             var financeiroUserIds = group.Financeiros.Select(x => x.UserId).ToArray();
@@ -346,7 +346,7 @@ public class GroupService : IGroupService
                 g.Group.Admins.Select(x => x.UserId).ToArray(),
                 g.Group.Financeiros.Select(x => x.UserId).ToArray(),
                 g.Group.Status,
-                g.Group.Players.Select(p => new Domain.Dtos.Players.PlayerDto(p.Id, p.Name, p.UserId, p.User != null ? p.User.UserName : null, p.SkillPoints, p.IsGoalkeeper, p.IsGuest, p.Status, p.GuestStarRating, p.AttackRating, p.DefenseRating, p.OverallRating, p.User != null && p.User.ProfilePhotoKey != null ? _images.PublicBaseUrl + "/" + p.User.ProfilePhotoKey : null, p.FootworkRating, p.ReflexRating, p.PositioningRating)).ToList(),
+                g.Group.Players.Select(p => new Domain.Dtos.Players.PlayerDto(p.Id, p.Name, p.UserId, p.User != null ? p.User.UserName : null, p.SkillPoints, p.IsGoalkeeper, p.IsGuest, p.Status, p.GuestStarRating, p.AttackRating, p.DefenseRating, p.OverallRating, p.User != null && p.User.ProfilePhotoKey != null ? _images.PublicBaseUrl + "/" + p.User.ProfilePhotoKey : null, p.FootworkRating, p.ReflexRating, p.PositioningRating, p.GuestHasGroupAccess)).ToList(),
                 g.Group.CreatedByUserId
             )
             {
@@ -374,7 +374,7 @@ public class GroupService : IGroupService
                 g.Group.Admins.Select(x => x.UserId).ToArray(),
                 g.Group.Financeiros.Select(x => x.UserId).ToArray(),
                 g.Group.Status,
-                g.Group.Players.Select(p => new Domain.Dtos.Players.PlayerDto(p.Id, p.Name, p.UserId, p.User != null ? p.User.UserName : null, p.SkillPoints, p.IsGoalkeeper, p.IsGuest, p.Status, p.GuestStarRating, p.AttackRating, p.DefenseRating, p.OverallRating, p.User != null && p.User.ProfilePhotoKey != null ? _images.PublicBaseUrl + "/" + p.User.ProfilePhotoKey : null, p.FootworkRating, p.ReflexRating, p.PositioningRating)).ToList(),
+                g.Group.Players.Select(p => new Domain.Dtos.Players.PlayerDto(p.Id, p.Name, p.UserId, p.User != null ? p.User.UserName : null, p.SkillPoints, p.IsGoalkeeper, p.IsGuest, p.Status, p.GuestStarRating, p.AttackRating, p.DefenseRating, p.OverallRating, p.User != null && p.User.ProfilePhotoKey != null ? _images.PublicBaseUrl + "/" + p.User.ProfilePhotoKey : null, p.FootworkRating, p.ReflexRating, p.PositioningRating, p.GuestHasGroupAccess)).ToList(),
                 g.Group.CreatedByUserId
             )
             {
@@ -416,7 +416,7 @@ public class GroupService : IGroupService
                 p.Id, p.Name, p.UserId, p.User?.UserName,
                 p.SkillPoints, p.IsGoalkeeper, p.IsGuest, p.Status, p.GuestStarRating,
                 p.AttackRating, p.DefenseRating, p.OverallRating, PhotoUrl(p.User),
-                p.FootworkRating, p.ReflexRating, p.PositioningRating)).ToList(),
+                p.FootworkRating, p.ReflexRating, p.PositioningRating, p.GuestHasGroupAccess)).ToList(),
             g.CreatedByUserId
         )
         {
@@ -1042,7 +1042,10 @@ public class GroupService : IGroupService
                     group.RemoveAdmin(requestingUserId);
 
                 if (creatorPlayer != null)
+                {
                     creatorPlayer.SetIsGuest(true);
+                    creatorPlayer.SetGuestGroupAccess(false);
+                }
 
                 _context.Groups.Update(group);
                 if (creatorPlayer != null) _context.Players.Update(creatorPlayer);
@@ -1069,7 +1072,10 @@ public class GroupService : IGroupService
                 group.RemoveAdmin(requestingUserId);
 
                 if (creatorPlayer != null)
+                {
                     creatorPlayer.SetIsGuest(true);
+                    creatorPlayer.SetGuestGroupAccess(false);
+                }
 
                 _context.Groups.Update(group);
                 if (creatorPlayer != null) _context.Players.Update(creatorPlayer);

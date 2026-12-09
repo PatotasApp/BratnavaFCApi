@@ -243,22 +243,22 @@ public sealed class MatchService : IMatchService
             TeamAGoals = match.TeamAGoals,
             TeamBGoals = match.TeamBGoals,
 
-            TeamAColor = match.TeamAColorId is null || match.TeamAColor is null
+            TeamAColor = match.TeamAColorNameSnapshot is null && match.TeamAColor is null
                 ? null
                 : new TeamColorDto
                 {
-                    Id = match.TeamAColor.Id,
-                    Name = match.TeamAColor.Name,
-                    HexValue = match.TeamAColor.HexValue
+                    Id = match.TeamAColorId ?? Guid.Empty,
+                    Name = match.TeamAColorNameSnapshot ?? match.TeamAColor!.Name,
+                    HexValue = match.TeamAColorHexSnapshot ?? match.TeamAColor!.HexValue
                 },
 
-            TeamBColor = match.TeamBColorId is null || match.TeamBColor is null
+            TeamBColor = match.TeamBColorNameSnapshot is null && match.TeamBColor is null
                 ? null
                 : new TeamColorDto
                 {
-                    Id = match.TeamBColor.Id,
-                    Name = match.TeamBColor.Name,
-                    HexValue = match.TeamBColor.HexValue
+                    Id = match.TeamBColorId ?? Guid.Empty,
+                    Name = match.TeamBColorNameSnapshot ?? match.TeamBColor!.Name,
+                    HexValue = match.TeamBColorHexSnapshot ?? match.TeamBColor!.HexValue
                 },
 
             ComputedMvps = computedMvps,
@@ -471,7 +471,7 @@ public sealed class MatchService : IMatchService
         if (!groupCheck.Success) return groupCheck;
 
         var playerId = await _context.Players
-            .Where(p => p.GroupId == groupId && p.UserId == userId && !p.IsGuest)
+            .Where(p => p.GroupId == groupId && p.UserId == userId && (!p.IsGuest || p.GuestHasGroupAccess))
             .Select(p => p.Id)
             .FirstOrDefaultAsync(ct);
 
@@ -488,7 +488,7 @@ public sealed class MatchService : IMatchService
         if (!groupCheck.Success) return groupCheck;
 
         var playerId = await _context.Players
-            .Where(p => p.GroupId == groupId && p.UserId == userId && !p.IsGuest)
+            .Where(p => p.GroupId == groupId && p.UserId == userId && (!p.IsGuest || p.GuestHasGroupAccess))
             .Select(p => p.Id)
             .FirstOrDefaultAsync(ct);
 
@@ -1598,6 +1598,7 @@ public sealed class MatchService : IMatchService
                             : null,
                         IsGoalkeeper = mp.IsGoalkeeper,
                         IsGuest = mp.Player!.IsGuest,
+                        GuestHasGroupAccess = mp.Player.GuestHasGroupAccess,
                         Team = mp.Team,
                         InviteResponse = (short)mp.InviteResponse,
                         InviteRespondedAt = mp.InviteRespondedAt,
@@ -1681,9 +1682,9 @@ public sealed class MatchService : IMatchService
             AcceptedOverLimit        = d.AcceptedOverLimit,
             CanAdvanceToMatchmaking  = d.CanAdvanceToMatchmaking,
             AcceptedPlayers          = d.AcceptedPlayers,
-            RejectedPlayers          = d.RejectedPlayers.Where(p => !p.IsGuest).ToList(),
-            PendingPlayers           = d.PendingPlayers .Where(p => !p.IsGuest).ToList(),
-            WaitingPlayers           = d.WaitingPlayers .Where(p => !p.IsGuest).ToList(),
+            RejectedPlayers          = d.RejectedPlayers.Where(p => !p.IsGuest || p.GuestHasGroupAccess).ToList(),
+            PendingPlayers           = d.PendingPlayers .Where(p => !p.IsGuest || p.GuestHasGroupAccess).ToList(),
+            WaitingPlayers           = d.WaitingPlayers .Where(p => !p.IsGuest || p.GuestHasGroupAccess).ToList(),
         });
     }
 
@@ -1703,18 +1704,18 @@ public sealed class MatchService : IMatchService
                 MatchId = m.Id,
                 Status = (short)m.Status,
 
-                TeamAColor = m.TeamAColorId == null ? null : new TeamColorDto
+                TeamAColor = m.TeamAColorNameSnapshot == null && m.TeamAColorId == null ? null : new TeamColorDto
                 {
-                    Id = m.TeamAColor!.Id,
-                    Name = m.TeamAColor!.Name,
-                    HexValue = m.TeamAColor!.HexValue
+                    Id = m.TeamAColorId ?? Guid.Empty,
+                    Name = m.TeamAColorNameSnapshot ?? m.TeamAColor!.Name,
+                    HexValue = m.TeamAColorHexSnapshot ?? m.TeamAColor!.HexValue
                 },
 
-                TeamBColor = m.TeamBColorId == null ? null : new TeamColorDto
+                TeamBColor = m.TeamBColorNameSnapshot == null && m.TeamBColorId == null ? null : new TeamColorDto
                 {
-                    Id = m.TeamBColor!.Id,
-                    Name = m.TeamBColor!.Name,
-                    HexValue = m.TeamBColor!.HexValue
+                    Id = m.TeamBColorId ?? Guid.Empty,
+                    Name = m.TeamBColorNameSnapshot ?? m.TeamBColor!.Name,
+                    HexValue = m.TeamBColorHexSnapshot ?? m.TeamBColor!.HexValue
                 },
 
                 TeamAPlayers = m.Players
@@ -1847,6 +1848,7 @@ public sealed class MatchService : IMatchService
                     p.Team,
                     p.IsGoalkeeper,
                     IsGuest = p.Player!.IsGuest,
+                    GuestHasGroupAccess = p.Player!.GuestHasGroupAccess,
                     p.IsMvp,
                     p.DidNotPlay,
                     PlayerUserId = p.Player!.UserId,
@@ -1881,7 +1883,7 @@ public sealed class MatchService : IMatchService
         // Elegíveis = não-convidados que ainda não votaram
         var voterIds = new HashSet<Guid>(baseData.Votes.Select(v => v.VoterId));
         var eligibleVoters = baseData.Players
-            .Where(p => !p.IsGuest && !voterIds.Contains(p.Id) && (p.Team == 1 || p.Team == 2))
+            .Where(p => (!p.IsGuest || p.GuestHasGroupAccess) && !voterIds.Contains(p.Id) && (p.Team == 1 || p.Team == 2))
             .Select(p => new PlayerInMatchDto
             {
                 MatchPlayerId = p.Id,
@@ -1895,7 +1897,7 @@ public sealed class MatchService : IMatchService
             .OrderBy(p => p.PlayerName)
             .ToList();
 
-        var allVoted = eligibleVoters.Count == 0 && baseData.Players.Any(p => !p.IsGuest && (p.Team == 1 || p.Team == 2));
+        var allVoted = eligibleVoters.Count == 0 && baseData.Players.Any(p => (!p.IsGuest || p.GuestHasGroupAccess) && (p.Team == 1 || p.Team == 2));
 
         // Votos individuais com nomes
         var individualVotes = baseData.Votes
@@ -2016,7 +2018,7 @@ public sealed class MatchService : IMatchService
                 myMatchPlayerId = myMatchPlayer.Id;
                 var iVoted = voterIds.Contains(myMatchPlayer.Id);
                 hasVoted = iVoted;
-                canVote  = !myMatchPlayer.IsGuest
+                canVote  = (!myMatchPlayer.IsGuest || myMatchPlayer.GuestHasGroupAccess)
                            && (myMatchPlayer.Team == 1 || myMatchPlayer.Team == 2)
                            && !myMatchPlayer.DidNotPlay
                            && !iVoted;
@@ -2102,8 +2104,8 @@ public sealed class MatchService : IMatchService
                 (int)m.Status,
                 m.Status.ToString(),
                 m.PlaceName,
-                m.TeamAColor != null ? m.TeamAColor.HexValue : null,
-                m.TeamBColor != null ? m.TeamBColor.HexValue : null,
+                m.TeamAColorHexSnapshot ?? (m.TeamAColor != null ? m.TeamAColor.HexValue : null),
+                m.TeamBColorHexSnapshot ?? (m.TeamBColor != null ? m.TeamBColor.HexValue : null),
                 m.Players
                     .Select(p => p.PlayerId)
                     .ToList(),
@@ -2162,10 +2164,10 @@ public sealed class MatchService : IMatchService
                 m.PlaceName,
                 StatusName = m.Status.ToString(),
 
-                TeamAColorHex = m.TeamAColor != null ? m.TeamAColor.HexValue : null,
-                TeamAColorName = m.TeamAColor != null ? m.TeamAColor.Name : null,
-                TeamBColorHex = m.TeamBColor != null ? m.TeamBColor.HexValue : null,
-                TeamBColorName = m.TeamBColor != null ? m.TeamBColor.Name : null,
+                TeamAColorHex = m.TeamAColorHexSnapshot ?? (m.TeamAColor != null ? m.TeamAColor.HexValue : null),
+                TeamAColorName = m.TeamAColorNameSnapshot ?? (m.TeamAColor != null ? m.TeamAColor.Name : null),
+                TeamBColorHex = m.TeamBColorHexSnapshot ?? (m.TeamBColor != null ? m.TeamBColor.HexValue : null),
+                TeamBColorName = m.TeamBColorNameSnapshot ?? (m.TeamBColor != null ? m.TeamBColor.Name : null),
 
                 // Time do jogador (1=A / 2=B)
                 PlayerTeam = m.Players
@@ -2264,10 +2266,10 @@ public sealed class MatchService : IMatchService
                 m.TeamBGoals,
                 m.PlaceName,
                 StatusName = m.Status.ToString(),
-                TeamAColorHex  = m.TeamAColor != null ? m.TeamAColor.HexValue : null,
-                TeamAColorName = m.TeamAColor != null ? m.TeamAColor.Name : null,
-                TeamBColorHex  = m.TeamBColor != null ? m.TeamBColor.HexValue : null,
-                TeamBColorName = m.TeamBColor != null ? m.TeamBColor.Name : null,
+                TeamAColorHex  = m.TeamAColorHexSnapshot ?? (m.TeamAColor != null ? m.TeamAColor.HexValue : null),
+                TeamAColorName = m.TeamAColorNameSnapshot ?? (m.TeamAColor != null ? m.TeamAColor.Name : null),
+                TeamBColorHex  = m.TeamBColorHexSnapshot ?? (m.TeamBColor != null ? m.TeamBColor.HexValue : null),
+                TeamBColorName = m.TeamBColorNameSnapshot ?? (m.TeamBColor != null ? m.TeamBColor.Name : null),
                 PlayerTeam = m.Players
                     .Where(p => p.PlayerId == playerId)
                     .Select(p => (int)p.Team)
@@ -2452,22 +2454,22 @@ public sealed class MatchService : IMatchService
             TeamAGoals = match.TeamAGoals,
             TeamBGoals = match.TeamBGoals,
 
-            TeamAColor = match.TeamAColorId is null || match.TeamAColor is null
+            TeamAColor = match.TeamAColorNameSnapshot is null && match.TeamAColor is null
                 ? null
                 : new TeamColorDto
                 {
-                    Id = match.TeamAColor.Id,
-                    Name = match.TeamAColor.Name,
-                    HexValue = match.TeamAColor.HexValue
+                    Id = match.TeamAColorId ?? Guid.Empty,
+                    Name = match.TeamAColorNameSnapshot ?? match.TeamAColor!.Name,
+                    HexValue = match.TeamAColorHexSnapshot ?? match.TeamAColor!.HexValue
                 },
 
-            TeamBColor = match.TeamBColorId is null || match.TeamBColor is null
+            TeamBColor = match.TeamBColorNameSnapshot is null && match.TeamBColor is null
                 ? null
                 : new TeamColorDto
                 {
-                    Id = match.TeamBColor.Id,
-                    Name = match.TeamBColor.Name,
-                    HexValue = match.TeamBColor.HexValue
+                    Id = match.TeamBColorId ?? Guid.Empty,
+                    Name = match.TeamBColorNameSnapshot ?? match.TeamBColor!.Name,
+                    HexValue = match.TeamBColorHexSnapshot ?? match.TeamBColor!.HexValue
                 },
 
             ComputedMvps = computedMvps,
@@ -2545,7 +2547,7 @@ public sealed class MatchService : IMatchService
             var newUserIds = await _context.MatchPlayers
                 .AsNoTracking()
                 .Where(mp => mp.MatchId == matchId && !previousPlayerIds.Contains(mp.PlayerId))
-                .Join(_context.Players.Where(p => p.UserId != null && !p.IsGuest),
+                .Join(_context.Players.Where(p => p.UserId != null && (!p.IsGuest || p.GuestHasGroupAccess)),
                       mp => mp.PlayerId, p => p.Id,
                       (mp, p) => p.UserId!.Value)
                 .Distinct()
@@ -2903,10 +2905,10 @@ public sealed class MatchService : IMatchService
             .Select(m => new
             {
                 m.Id,
-                TeamAColorName = m.TeamAColor != null ? m.TeamAColor.Name : null,
-                TeamAColorHex = m.TeamAColor != null ? m.TeamAColor.HexValue : null,
-                TeamBColorName = m.TeamBColor != null ? m.TeamBColor.Name : null,
-                TeamBColorHex = m.TeamBColor != null ? m.TeamBColor.HexValue : null,
+                TeamAColorName = m.TeamAColorNameSnapshot ?? (m.TeamAColor != null ? m.TeamAColor.Name : null),
+                TeamAColorHex = m.TeamAColorHexSnapshot ?? (m.TeamAColor != null ? m.TeamAColor.HexValue : null),
+                TeamBColorName = m.TeamBColorNameSnapshot ?? (m.TeamBColor != null ? m.TeamBColor.Name : null),
+                TeamBColorHex = m.TeamBColorHexSnapshot ?? (m.TeamBColor != null ? m.TeamBColor.HexValue : null),
             })
             .ToDictionaryAsync(m => m.Id, ct);
 

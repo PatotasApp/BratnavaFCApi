@@ -377,7 +377,7 @@ public sealed class BillingAdminService : IBillingAdminService
     }
 
     private sealed record Row(GroupBillingEntity Billing, GroupBillingSnapshot Snap, string GroupName, string? CreatorName,
-        DateTime GroupCreatedAt, int PurchaseCount, DateTime? LastPurchaseAt);
+        DateTime GroupCreatedAt, int PurchaseCount, DateTime? LastPurchaseAt, IReadOnlyList<BillingAccessPeriodDto> AccessPeriods);
 
     private async Task<List<Row>> LoadAllAsync(CancellationToken ct, Guid? onlyGroup = null)
     {
@@ -400,15 +400,30 @@ public sealed class BillingAdminService : IBillingAdminService
             .GroupBy(p => p.GroupId)
             .Select(g => new { g.Key, Count = g.Count(), Last = g.Max(p => p.PurchasedAt) })
             .ToDictionaryAsync(x => x.Key, ct);
+        var confirmedPurchases = await _db.BillingPurchases.AsNoTracking()
+            .Where(p => ids.Contains(p.GroupId) && p.State == BillingPurchaseState.Confirmed)
+            .ToListAsync(ct);
+        var extensions = await _db.BillingAdjustments.AsNoTracking()
+            .Where(a => a.GroupId != null && ids.Contains(a.GroupId.Value) && a.Type == BillingAdjustmentType.ExtendDays && a.Days != null)
+            .ToListAsync(ct);
         var creators = await NamesAsync(groups.Select(g => g.CreatedByUserId), ct);
 
         return groups.Where(g => billings.ContainsKey(g.Id)).Select(g =>
         {
             var b = billings[g.Id];
             stats.TryGetValue(g.Id, out var st);
+            var groupPurchases = confirmedPurchases.Where(p => p.GroupId == g.Id).ToList();
+            var groupExtensions = extensions.Where(a => a.GroupId == g.Id).ToList();
+            var items = groupPurchases.Select(p => new BillingTimelineItem(p.Id, p.PurchasedAt, p.Months, 0, true))
+                .Concat(groupExtensions.Select(a => new BillingTimelineItem(a.Id, a.CreateDate, 0, a.Days!.Value, false)));
+            var periods = BillingTimeline.Compute(b.TrialEndsAt, items).Periods;
+            var simulatedIds = groupPurchases.Where(p => p.Store == BillingStore.Simulated || p.Environment != "Production").Select(p => p.Id).ToHashSet();
+            var accessPeriods = periods.Select(p => new BillingAccessPeriodDto(
+                !p.IsPurchase ? "bonus" : simulatedIds.Contains(p.Id) ? "simulated" : "purchase", p.Start, p.End)).ToList();
+            if (b.TrialGranted) accessPeriods.Insert(0, new BillingAccessPeriodDto("trial", b.TrialStartedAt, b.TrialEndsAt));
             return new Row(b, BillingStatusCalculator.Calculate(b, settings.GraceDays, settings.EnforcementEnabled, now),
                 g.Name, g.CreatedByUserId is { } c ? creators.GetValueOrDefault(c) : null, g.CreateDate,
-                st?.Count ?? 0, st?.Last);
+                st?.Count ?? 0, st?.Last, accessPeriods);
         }).ToList();
     }
 
@@ -416,7 +431,7 @@ public sealed class BillingAdminService : IBillingAdminService
         r.Billing.GroupId, r.GroupName, r.CreatorName, BillingService.StatusName(r.Snap.Status), r.Snap.AccessEndsAt,
         r.Billing.IsLifetime ? null : r.Snap.AccessEndsOn.ToString("yyyy-MM-dd"),
         r.Billing.IsLifetime ? null : r.Snap.DaysRemaining,
-        r.Billing.IsLifetime, r.PurchaseCount, r.LastPurchaseAt, r.GroupCreatedAt);
+        r.Billing.IsLifetime, r.PurchaseCount, r.LastPurchaseAt, r.GroupCreatedAt, r.AccessPeriods);
 
     private async Task<Dictionary<Guid, string>> NamesAsync(IEnumerable<Guid?> ids, CancellationToken ct)
     {

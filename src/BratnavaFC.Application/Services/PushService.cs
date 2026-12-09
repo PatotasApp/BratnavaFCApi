@@ -92,6 +92,7 @@ public class PushService : IPushService
         CancellationToken cancellationToken = default,
         Guid? groupId = null)
     {
+        groupId ??= GroupIdFromData(data);
         var tokens = await _context.PushTokens
             .Where(t => t.UserId == userId && t.IsActive)
             .Select(t => t.Token)
@@ -131,8 +132,7 @@ public class PushService : IPushService
         // Prefixa o title dentro do data dict com o nome do grupo
         if (data.TryGetValue("title", out var rawTitle))
         {
-            var groupName = await GetGroupNameAsync(groupId, cancellationToken);
-            data["title"] = $"{groupName} · {rawTitle}";
+            data["title"] = await PrefixWithGroupNameAsync(rawTitle, groupId, cancellationToken);
         }
 
         var userIds = await _context.Players
@@ -221,6 +221,7 @@ public class PushService : IPushService
         Guid? groupId = null,
         CancellationToken cancellationToken = default)
     {
+        groupId ??= GroupIdFromData(data);
         if (userIds.Count == 0)
         {
             _logger.LogWarning("[Push DataOnly] Nenhum usuário destinatário para a notificação.");
@@ -231,8 +232,7 @@ public class PushService : IPushService
 
         if (groupId.HasValue && data.TryGetValue("title", out var rawTitle))
         {
-            var groupName = await GetGroupNameAsync(groupId.Value, cancellationToken);
-            data["title"] = $"{groupName} · {rawTitle}";
+            data["title"] = await PrefixWithGroupNameAsync(rawTitle, groupId.Value, cancellationToken);
         }
 
         // Persiste no sininho a partir das chaves title/body do payload
@@ -344,6 +344,7 @@ public class PushService : IPushService
         CancellationToken cancellationToken,
         Guid? groupId = null)
     {
+        groupId ??= GroupIdFromData(data);
         if (userIds.Count == 0)
         {
             _logger.LogWarning("[Push] Nenhum usuário destinatário para a notificação {Title}.", title);
@@ -351,9 +352,11 @@ public class PushService : IPushService
         }
 
         var contextualData = EnrichContext(data, groupId: groupId);
+        var prefixedTitle = groupId.HasValue
+            ? await PrefixWithGroupNameAsync(title, groupId.Value, cancellationToken)
+            : title;
 
-        // Persiste na caixa de entrada de cada usuário (sem prefixo de nome)
-        await PersistAsync(userIds, groupId, title, body, contextualData, cancellationToken);
+        await PersistAsync(userIds, groupId, prefixedTitle, body, contextualData, cancellationToken);
 
         // Busca tokens agrupados por usuário para enriquecer o payload de cada destinatário.
         var tokensByUser = await _context.PushTokens
@@ -374,7 +377,7 @@ public class PushService : IPushService
         {
             var tokens = group.Select(t => t.Token).ToList();
             var enrichedData = EnrichContext(contextualData, group.Key, groupId);
-            await SendToTokensAsync(tokens, title, body, enrichedData, cancellationToken);
+            await SendToTokensAsync(tokens, prefixedTitle, body, enrichedData, cancellationToken);
         }
     }
 
@@ -443,6 +446,10 @@ public class PushService : IPushService
     /// Injeta o destinatário e a patota no payload de dados. Os argumentos do
     /// serviço são a fonte autoritativa e sobrescrevem valores inconsistentes.
     /// </summary>
+    private static Guid? GroupIdFromData(Dictionary<string, string>? data) =>
+        data is not null && data.TryGetValue("groupId", out var raw) && Guid.TryParse(raw, out var id)
+            ? id : null;
+
     private static Dictionary<string, string> EnrichContext(
         Dictionary<string, string>? data,
         Guid? userId = null,
@@ -475,7 +482,7 @@ public class PushService : IPushService
     private async Task<string> PrefixWithGroupNameAsync(string title, Guid groupId, CancellationToken ct)
     {
         var name = await GetGroupNameAsync(groupId, ct);
-        return string.IsNullOrEmpty(name) ? title : $"{name} · {title}";
+        return NotificationTitle.WithGroup(title, name);
     }
 
     private async Task SendBatchAsync(

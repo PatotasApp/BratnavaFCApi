@@ -111,11 +111,21 @@ public class PlayerService : IPlayerService
                 return Result<PlayerDto>.Fail("Jogador não encontrado.", ResultStatus.NotFound);
 
             var wasInactive = player.Status != Status.Active;
-
+            var wasGuest = player.IsGuest;
             player.Rename(request.Name);
             player.SetSkillPoints(request.SkillPoints);
             player.SetGoalkeeper(request.IsGoalkeeper);
             player.SetIsGuest(request.IsGuest);
+            if (!wasGuest && request.IsGuest && player.UserId.HasValue)
+                player.SetGuestGroupAccess(true);
+            if (request.IsGuest && request.GuestHasGroupAccess.HasValue)
+            {
+                if (request.GuestHasGroupAccess.Value && !player.UserId.HasValue)
+                    return Result<PlayerDto>.Fail("Vincule uma conta antes de permitir o acesso à patota.", ResultStatus.BadRequest);
+                player.SetGuestGroupAccess(request.GuestHasGroupAccess.Value);
+            }
+            if (wasGuest && !request.IsGuest)
+                player.SetJoinedAt(DateTime.UtcNow);
             player.SetGuestStarRating(request.GuestStarRating);
             player.SetAttackRating(request.AttackRating);
             player.SetDefenseRating(request.DefenseRating);
@@ -260,7 +270,7 @@ public class PlayerService : IPlayerService
 
         var rows = await _context.Players
             .AsNoTracking()
-            .Where(p => p.UserId == userId && !p.IsGuest)
+            .Where(p => p.UserId == userId && (!p.IsGuest || p.GuestHasGroupAccess))
             .OrderBy(p => p.Group.Name)
             .Select(p => new
             {
@@ -510,6 +520,7 @@ public class PlayerService : IPlayerService
             : null,
         player.FootworkRating,
         player.ReflexRating,
-        player.PositioningRating
+        player.PositioningRating,
+        player.GuestHasGroupAccess
     );
 }

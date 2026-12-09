@@ -100,10 +100,10 @@ public sealed partial class ReplayRankingService : IReplayRankingService
             .Select(m => new
             {
                 m.Id, m.PlayedAt, m.TeamAGoals, m.TeamBGoals,
-                AName = m.TeamAColor != null ? m.TeamAColor.Name : null,
-                AHex = m.TeamAColor != null ? m.TeamAColor.HexValue : null,
-                BName = m.TeamBColor != null ? m.TeamBColor.Name : null,
-                BHex = m.TeamBColor != null ? m.TeamBColor.HexValue : null,
+                AName = m.TeamAColorNameSnapshot ?? (m.TeamAColor != null ? m.TeamAColor.Name : null),
+                AHex = m.TeamAColorHexSnapshot ?? (m.TeamAColor != null ? m.TeamAColor.HexValue : null),
+                BName = m.TeamBColorNameSnapshot ?? (m.TeamBColor != null ? m.TeamBColor.Name : null),
+                BHex = m.TeamBColorHexSnapshot ?? (m.TeamBColor != null ? m.TeamBColor.HexValue : null),
             })
             .ToDictionaryAsync(m => m.Id,
                 m => new MatchInfo(m.PlayedAt, m.AName, m.AHex, m.BName, m.BHex, m.TeamAGoals, m.TeamBGoals, null, null, null), ct);

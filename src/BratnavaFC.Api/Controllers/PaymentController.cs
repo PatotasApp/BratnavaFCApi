@@ -142,6 +142,15 @@ public sealed class PaymentController : GroupAuthorizedController
         return ToResponse(result);
     }
 
+    [HttpPost("events/{eventId:guid}/extra-charges")]
+    public async Task<IActionResult> CreateEventCharge(Guid groupId, Guid eventId, [FromBody] CreateEventChargeDto dto, CancellationToken ct)
+    {
+        if (!await IsGroupAdminAsync(groupId, _db, ct) && !await IsFinanceiroForGroupAsync(groupId, _db, ct)) return Forbid();
+        var userId = GetCurrentUserId();
+        if (userId is null) return Unauthorized();
+        return ToResponse(await _payments.CreateEventChargeAsync(groupId, eventId, dto, userId.Value, ct));
+    }
+
     /// <summary>Cancela (soft-delete) uma cobrança extra (apenas admin).</summary>
     [HttpDelete("extra-charges/{chargeId:guid}")]
     public async Task<IActionResult> CancelExtraCharge(

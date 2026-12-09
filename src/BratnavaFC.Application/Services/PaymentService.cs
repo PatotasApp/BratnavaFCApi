@@ -372,7 +372,7 @@ public sealed class PaymentService : IPaymentService
         {
             var playerId = await _context.Players
                 .AsNoTracking()
-                .Where(p => p.GroupId == groupId && p.UserId == userId.Value && !p.IsGuest)
+                .Where(p => p.GroupId == groupId && p.UserId == userId.Value && (!p.IsGuest || p.GuestHasGroupAccess))
                 .Select(p => (Guid?)p.Id)
                 .FirstOrDefaultAsync(ct);
 
@@ -470,6 +470,51 @@ public sealed class PaymentService : IPaymentService
         await _context.SaveChangesAsync(ct);
 
         return Result.Ok("Cobrança extra removida com sucesso.");
+    }
+
+    public async Task<Result<ExtraChargeDto>> CreateEventChargeAsync(Guid groupId, Guid eventId, CreateEventChargeDto dto, Guid adminId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(dto.Name) || dto.Amount <= 0 || dto.Amount > 1_000_000 || decimal.Round(dto.Amount, 2) != dto.Amount)
+            return Result<ExtraChargeDto>.Fail("Informe nome e valor por pessoa válido.", ResultStatus.BadRequest);
+        if (dto.Attendees is null || dto.Attendees.Length == 0 || dto.Attendees.Any(a => a is null || a.PlayerId == Guid.Empty || a.AdditionalAdults is < 0 or > 100 || a.AdditionalChildren is < 0 or > 100 || a.GuestIds is null))
+            return Result<ExtraChargeDto>.Fail("Confira os participantes da cobrança.", ResultStatus.BadRequest);
+        if (dto.Attendees.Select(a => a.PlayerId).Distinct().Count() != dto.Attendees.Length ||
+            dto.Attendees.SelectMany(a => a.GuestIds).GroupBy(id => id).Any(g => g.Count() > 1))
+            return Result<ExtraChargeDto>.Fail("Há participantes duplicados.", ResultStatus.BadRequest);
+        var poll = await _context.Polls.AsNoTracking().FirstOrDefaultAsync(p => p.Id == eventId && p.GroupId == groupId && p.Type == "event", ct);
+        if (poll is null) return Result<ExtraChargeDto>.Fail("Evento não encontrado.", ResultStatus.NotFound);
+        var playerIds = dto.Attendees.Select(a => a.PlayerId).ToArray();
+        var players = await _context.Players.AsNoTracking().Where(p => p.GroupId == groupId && playerIds.Contains(p.Id))
+            .Select(p => new { p.Id, p.Name, p.UserId }).ToListAsync(ct);
+        if (players.Count != playerIds.Length) return Result<ExtraChargeDto>.Fail("Participante não pertence à patota.", ResultStatus.BadRequest);
+        var guestIds = dto.Attendees.SelectMany(a => a.GuestIds).ToArray();
+        var guests = await _context.Set<PollGuestEntity>().AsNoTracking().Where(g => g.PollId == eventId && guestIds.Contains(g.Id)).ToListAsync(ct);
+        if (guests.Count != guestIds.Length || dto.Attendees.Any(a => a.GuestIds.Any(id => !guests.Any(g => g.Id == id && g.VoterPlayerId == a.PlayerId))))
+            return Result<ExtraChargeDto>.Fail("Confira os acompanhantes selecionados.", ResultStatus.BadRequest);
+
+        var charge = new ExtraChargeEntity(groupId, dto.Name, dto.Description, dto.Amount, dto.DueDate, adminId);
+        charge.LinkEvent(eventId);
+        var payments = new List<ExtraChargePaymentEntity>();
+        foreach (var attendee in dto.Attendees)
+        {
+            var count = guests.Count(g => g.VoterPlayerId == attendee.PlayerId && attendee.GuestIds.Contains(g.Id) && (!dto.ExcludeChildren || g.IsAdult))
+                + attendee.AdditionalAdults + (dto.ExcludeChildren ? 0 : attendee.AdditionalChildren);
+            if (!attendee.IncludePlayer && count == 0) continue;
+            var payment = new ExtraChargePaymentEntity(charge.Id, attendee.PlayerId, groupId, dto.Amount * (count + (attendee.IncludePlayer ? 1 : 0)));
+            payment.SetEventBreakdown(attendee.IncludePlayer, count, dto.Amount);
+            payments.Add(payment);
+        }
+        if (payments.Count == 0) return Result<ExtraChargeDto>.Fail("Selecione ao menos uma pessoa a ser cobrada.", ResultStatus.BadRequest);
+        await _context.ExtraCharges.AddAsync(charge, ct);
+        await _context.ExtraChargePayments.AddRangeAsync(payments, ct);
+        await _context.SaveChangesAsync(ct);
+        foreach (var payment in payments)
+        {
+            try { await NotifyPlayersExtraChargeCreatedAsync([players.First(p => p.Id == payment.PlayerId).UserId], charge.Name, payment.Amount, groupId, ct); }
+            catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar cobrança {ChargeId}, já criada.", charge.Id); }
+        }
+        var saved = await _context.ExtraCharges.AsNoTracking().Include(c => c.Payments).FirstAsync(c => c.Id == charge.Id, ct);
+        return Result<ExtraChargeDto>.Ok(ToExtraChargeDto(saved, players.ToDictionary(p => p.Id, p => p.Name)), "Cobrança criada com sucesso.", ResultStatus.Created);
     }
 
     public async Task<Result<ExtraChargeDto>> ReactivateExtraChargeAsync(Guid groupId, Guid chargeId, CancellationToken ct = default)
@@ -810,7 +855,7 @@ public sealed class PaymentService : IPaymentService
             .AsNoTracking()
             .Where(p => p.GroupId == groupId
                      && p.UserId  == userId
-                     && !p.IsGuest)
+                     && (!p.IsGuest || p.GuestHasGroupAccess))
             .Select(p => (Guid?)p.Id)
             .FirstOrDefaultAsync(ct);
 
@@ -861,6 +906,7 @@ public sealed class PaymentService : IPaymentService
                     DueDate     = charge.DueDate,
                     CreatedAt   = charge.CreateDate,
                     IsCancelled = charge.IsCancelled,
+                    EventId     = charge.EventId,
                     Payments    = g.Select(ep => new ExtraChargePaymentDto
                     {
                         PlayerId       = ep.PlayerId,
@@ -873,6 +919,9 @@ public sealed class PaymentService : IPaymentService
                         PaidAt         = ep.PaidAt,
                         HasProof       = ep.ProofBase64 is not null,
                         ProofFileName  = ep.ProofFileName,
+                        EventIncludesPlayer = ep.EventIncludesPlayer,
+                        EventGuestCount = ep.EventGuestCount,
+                        EventUnitAmount = ep.EventUnitAmount,
                     }).ToArray(),
                 };
             })
@@ -891,7 +940,7 @@ public sealed class PaymentService : IPaymentService
         Guid groupId, Guid userId, CancellationToken ct = default)
     {
         var player = await _context.Players
-            .Where(p => p.GroupId == groupId && p.UserId == userId && !p.IsGuest)
+            .Where(p => p.GroupId == groupId && p.UserId == userId && (!p.IsGuest || p.GuestHasGroupAccess))
             .Select(p => new { p.Id })
             .FirstOrDefaultAsync(ct);
 
@@ -930,10 +979,10 @@ public sealed class PaymentService : IPaymentService
         var playerInfo = await _context.Players
             .AsNoTracking()
             .Where(p => p.Id == playerId && p.GroupId == groupId)
-            .Select(p => new { JoinDate = p.JoinedAt ?? p.CreateDate })
+            .Select(p => new { p.IsGuest, JoinDate = p.JoinedAt ?? p.CreateDate })
             .FirstOrDefaultAsync(ct);
 
-        if (playerInfo is not null)
+        if (playerInfo is not null && !playerInfo.IsGuest)
         {
             var today      = DateTime.UtcNow;
             var maxMonth   = year == today.Year ? today.Month : 12;
@@ -1207,8 +1256,8 @@ public sealed class PaymentService : IPaymentService
     {
         var player = await _context.Players
             .AsNoTracking()
-            .Where(p => p.GroupId == groupId && p.UserId == userId && !p.IsGuest)
-            .Select(p => new { p.Id, p.IsGoalkeeper, JoinDate = p.JoinedAt ?? p.CreateDate })
+            .Where(p => p.GroupId == groupId && p.UserId == userId && (!p.IsGuest || p.GuestHasGroupAccess))
+            .Select(p => new { p.Id, p.IsGuest, p.IsGoalkeeper, JoinDate = p.JoinedAt ?? p.CreateDate })
             .FirstOrDefaultAsync(ct);
 
         if (player is null)
@@ -1235,7 +1284,7 @@ public sealed class PaymentService : IPaymentService
             || await _context.MonthlyPayments
                 .AnyAsync(m => m.GroupId == groupId && m.PlayerId == player.Id && m.Year == year, ct);
 
-        if (firstMonth <= maxMonth && hasRecordsOrFee)
+        if (!player.IsGuest && firstMonth <= maxMonth && hasRecordsOrFee)
         {
             var records = await _context.MonthlyPayments
                 .AsNoTracking()
@@ -1310,12 +1359,14 @@ public sealed class PaymentService : IPaymentService
             return Result.Fail("Nenhum item selecionado.", ResultStatus.BadRequest);
 
         var player = await _context.Players
-            .Where(p => p.GroupId == groupId && p.UserId == userId && !p.IsGuest)
-            .Select(p => new { p.Id, p.IsGoalkeeper })
+            .Where(p => p.GroupId == groupId && p.UserId == userId && (!p.IsGuest || p.GuestHasGroupAccess))
+            .Select(p => new { p.Id, p.IsGuest, p.IsGoalkeeper })
             .FirstOrDefaultAsync(ct);
 
         if (player is null)
             return Result.Fail("Jogador não encontrado nesta patota.", ResultStatus.NotFound);
+        if (player.IsGuest && dto.Items.Any(i => i.Type == PendingPaymentType.Monthly))
+            return Result.Fail("Convidados não possuem mensalidade.", ResultStatus.BadRequest);
 
         var settings = await _context.GroupSettings
             .AsNoTracking()
@@ -1508,6 +1559,7 @@ public sealed class PaymentService : IPaymentService
         DueDate     = c.DueDate,
         CreatedAt   = c.CreateDate,
         IsCancelled = c.IsCancelled,
+        EventId     = c.EventId,
         Payments    = c.Payments.Select(p => new ExtraChargePaymentDto
         {
             PlayerId       = p.PlayerId,
@@ -1520,6 +1572,9 @@ public sealed class PaymentService : IPaymentService
             PaidAt         = p.PaidAt,
             HasProof       = p.ProofBase64 is not null,
             ProofFileName  = p.ProofFileName,
+            EventIncludesPlayer = p.EventIncludesPlayer,
+            EventGuestCount = p.EventGuestCount,
+            EventUnitAmount = p.EventUnitAmount,
         }).ToArray(),
     };
 }

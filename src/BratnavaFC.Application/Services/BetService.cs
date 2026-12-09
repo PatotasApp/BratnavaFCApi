@@ -165,10 +165,10 @@ public sealed class BetService : IBetService
             match.PlayedAt,
             match.Status.ToString(),
             betWindowOpen,
-            match.TeamAColor?.Name,
-            match.TeamBColor?.Name,
-            match.TeamAColor?.HexValue,
-            match.TeamBColor?.HexValue,
+            (match.TeamAColorNameSnapshot ?? match.TeamAColor?.Name),
+            (match.TeamBColorNameSnapshot ?? match.TeamBColor?.Name),
+            (match.TeamAColorHexSnapshot ?? match.TeamAColor?.HexValue),
+            (match.TeamBColorHexSnapshot ?? match.TeamBColor?.HexValue),
             players,
             myBet);
     }

@@ -46,8 +46,11 @@ public sealed class PollReminderJob : IPollReminderJob
             select vote.PlayerId
         ).Distinct().ToListAsync(ct);
 
+        var guestsCanRespond = !poll.IsEventType() || poll.AllowGuests;
         var pendingUserIds = await _db.Players
-            .Where(p => p.GroupId == groupId && p.UserId != null && !p.IsGuest && !decidedPlayerIds.Contains(p.Id))
+            .Where(p => p.GroupId == groupId && p.UserId != null &&
+                (!p.IsGuest || (p.GuestHasGroupAccess && guestsCanRespond)) &&
+                p.Status == Domain.Enums.Status.Active && !decidedPlayerIds.Contains(p.Id))
             .Select(p => p.UserId!.Value)
             .Distinct()
             .ToListAsync(ct);

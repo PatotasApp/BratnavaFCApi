@@ -71,6 +71,24 @@ public sealed class MatchEntityTests
     }
 
     [Fact]
+    public void LinkedGuestWithGroupAccess_CanVoteForMvp()
+    {
+        var (match, guest, _, voter, target) = CreateMatchWithTwoPlayers_PostGame();
+        guest.SetIsGuest(true);
+        guest.SetGuestGroupAccess(true);
+        var vote = match.CreateVote(voter.Id, target.Id);
+        Assert.Equal(target.Id, vote.VotedForId);
+    }
+
+    [Fact]
+    public void ExternalGuestWithoutGroupAccess_CannotVoteForMvp()
+    {
+        var (match, guest, _, voter, target) = CreateMatchWithTwoPlayers_PostGame();
+        guest.SetIsGuest(true);
+        Assert.Throws<InvalidOperationException>(() => match.CreateVote(voter.Id, target.Id));
+    }
+
+    [Fact]
     public void Ctor_WithEmptyGroupId_ShouldThrow()
     {
         var ex = Assert.Throws<InvalidOperationException>(() =>

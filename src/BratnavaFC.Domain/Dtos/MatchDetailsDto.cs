@@ -64,6 +64,7 @@ public sealed class PlayerInMatchDto
     public string? PhotoUrl { get; set; }
     public bool IsGoalkeeper { get; set; }
     public bool IsGuest { get; set; }
+    public bool GuestHasGroupAccess { get; set; }
     public short Team { get; set; }
     public short InviteResponse { get; set; } // enum convertido (Accepted/Rejected/None)
     public DateTimeOffset? InviteRespondedAt { get; set; }

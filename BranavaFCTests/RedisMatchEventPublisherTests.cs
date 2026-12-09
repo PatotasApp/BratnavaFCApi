@@ -5,12 +5,43 @@ using BratnavaFC.Domain.Enums;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using BratnavaFC.Domain.Common;
 using Moq;
 
 namespace BranavaFC.Tests;
 
 public class RedisMatchEventPublisherTests
 {
+    [Theory]
+    [InlineData("3f401edf-d309-4bae-97d8-28eae0da7a8a")]
+    [InlineData("395f78ee-20ed-4e5d-a7a7-81ab76684946")]
+    public async Task PublishAsync_EligibleGroupRecordsClickTime(string id)
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var groupId = Guid.Parse(id);
+        var sut = new RedisMatchEventPublisher(Mock.Of<IRedisConnectionProvider>(), db,
+            Mock.Of<ILogger<RedisMatchEventPublisher>>(), "replay_events");
+        var clickedAt = new DateTimeOffset(2026, 12, 4, 22, 10, 5, TimeSpan.Zero);
+
+        await sut.PublishAsync(groupId, Guid.NewGuid(), MatchEventType.GolTimeA, 15, 15, clickedAt);
+
+        var row = await db.ReplayEventOutbox.SingleAsync();
+        using var payload = JsonDocument.Parse(row.Payload);
+        payload.RootElement.GetProperty("groupId").GetGuid().Should().Be(groupId);
+        row.EventTime.Should().Be(clickedAt.AddHours(-3));
+    }
+
+    [Fact]
+    public async Task PublishAsync_OtherGroupDoesNotCreateCameraRequest()
+    {
+        await using var db = DbContextFactory.Create(nameof(PublishAsync_OtherGroupDoesNotCreateCameraRequest));
+        var sut = new RedisMatchEventPublisher(Mock.Of<IRedisConnectionProvider>(), db,
+            Mock.Of<ILogger<RedisMatchEventPublisher>>());
+        var result = await sut.PublishAsync(Guid.NewGuid(), Guid.NewGuid(), MatchEventType.GolTimeA, 15, 15);
+        result.Should().Be("replay-disabled");
+        (await db.ReplayEventOutbox.CountAsync()).Should().Be(0);
+    }
+
     [Fact]
     public async Task PublishAsync_WhenRedisUnavailable_ShouldPersistReplayEventOutbox()
     {
@@ -25,7 +56,7 @@ public class RedisMatchEventPublisherTests
             Mock.Of<ILogger<RedisMatchEventPublisher>>(),
             "replay_events");
 
-        var groupId = Guid.NewGuid();
+        var groupId = ReplayCapturePolicy.Bratnava;
         var matchId = Guid.NewGuid();
         var eventTime = new DateTimeOffset(2026, 7, 21, 21, 0, 0, TimeSpan.FromHours(-3));
         // O outbox grava o horário já com -3h (horário de parede da câmera/DVR).
@@ -86,7 +117,7 @@ public class RedisMatchEventPublisherTests
         var expectedEventTime = eventTime.ToUniversalTime().AddHours(-3);
 
         var result = await sut.PublishAsync(
-            Guid.NewGuid(),
+            ReplayCapturePolicy.Kanelada,
             Guid.NewGuid(),
             MatchEventType.GolTimeA,
             secondsBeforeStart: 15,

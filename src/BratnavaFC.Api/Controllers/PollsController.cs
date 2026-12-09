@@ -277,7 +277,8 @@ public sealed class PollsController : GroupAuthorizedController
         if (userId is null) return Guid.Empty;
         var player = await _db.Players
             .AsNoTracking()
-            .Where(p => p.GroupId == groupId && p.UserId == userId.Value && !p.IsGuest && p.Status == Domain.Enums.Status.Active)
+            .Where(p => p.GroupId == groupId && p.UserId == userId.Value &&
+                (!p.IsGuest || p.GuestHasGroupAccess) && p.Status == Domain.Enums.Status.Active)
             .Select(p => new { p.Id })
             .FirstOrDefaultAsync(ct);
         return player?.Id ?? Guid.Empty;

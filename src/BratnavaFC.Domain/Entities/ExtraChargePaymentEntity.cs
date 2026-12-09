@@ -30,6 +30,18 @@ public sealed class ExtraChargePaymentEntity : BaseEntity
     public Guid GroupId        { get; private set; }
 
     public decimal Amount         { get; private set; }
+    public bool? EventIncludesPlayer { get; private set; }
+    public int? EventGuestCount { get; private set; }
+    public decimal? EventUnitAmount { get; private set; }
+
+    public void SetEventBreakdown(bool includesPlayer, int guestCount, decimal unitAmount)
+    {
+        if (guestCount < 0 || unitAmount <= 0 || (!includesPlayer && guestCount == 0))
+            throw new InvalidOperationException("Detalhes da cobrança do evento inválidos.");
+        EventIncludesPlayer = includesPlayer;
+        EventGuestCount = guestCount;
+        EventUnitAmount = unitAmount;
+    }
     public decimal Discount       { get; private set; }
     public string? DiscountReason { get; private set; }
 

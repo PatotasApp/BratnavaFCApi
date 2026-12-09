@@ -375,7 +375,7 @@ public sealed class ChampionshipBetService
             winners is null ? null : winners.GetValueOrDefault(category, []).ToList();
 
         var teams = c.Teams.OrderBy(t => t.Order)
-            .Select(t => new ChampionshipBetOptionDto(t.Id, t.Name, t.Color?.HexValue, t.Id))
+            .Select(t => new ChampionshipBetOptionDto(t.Id, t.Name, t.ColorHexSnapshot ?? t.Color?.HexValue, t.Id))
             .ToList();
 
         var players = c.Players
@@ -383,7 +383,7 @@ public sealed class ChampionshipBetService
             .OrderBy(p => p.Player?.Name)
             .ToList();
         ChampionshipBetOptionDto Option(ChampionshipPlayerEntity p) => new(
-            p.PlayerId, p.Player?.Name ?? "", c.Teams.FirstOrDefault(t => t.Id == p.TeamId)?.Color?.HexValue, p.TeamId);
+            p.PlayerId, p.Player?.Name ?? "", c.Teams.FirstOrDefault(t => t.Id == p.TeamId)?.ColorHexSnapshot ?? c.Teams.FirstOrDefault(t => t.Id == p.TeamId)?.Color?.HexValue, p.TeamId);
 
         var everyone = players.Select(Option).ToList();
         var goalkeepers = players.Where(p => p.IsGoalkeeper).Select(Option).ToList();

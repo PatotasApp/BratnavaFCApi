@@ -170,26 +170,54 @@ public class AppDbContext : DbContext
 
     public override int SaveChanges()
     {
-        ApplyTimestamps();
-        return base.SaveChanges();
+        return SaveChanges(true);
     }
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        CaptureUniformSnapshotsAsync(false, CancellationToken.None).GetAwaiter().GetResult();
         ApplyTimestamps();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
-        ApplyTimestamps();
-        return base.SaveChangesAsync(cancellationToken);
+        return SaveChangesAsync(true, cancellationToken);
     }
 
-    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        await CaptureUniformSnapshotsAsync(true, cancellationToken);
         ApplyTimestamps();
-        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private async Task CaptureUniformSnapshotsAsync(bool useAsync, CancellationToken ct)
+    {
+        var matches = ChangeTracker.Entries<MatchEntity>()
+            .Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified &&
+                (e.Property(x => x.TeamAColorId).IsModified || e.Property(x => x.TeamBColorId).IsModified)))
+            .ToList();
+        var teams = ChangeTracker.Entries<ChampionshipTeamEntity>()
+            .Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified && e.Property(x => x.ColorId).IsModified))
+            .ToList();
+        if (matches.Count == 0 && teams.Count == 0) return;
+        var ids = matches.SelectMany(e => new[] { e.Entity.TeamAColorId, e.Entity.TeamBColorId })
+            .Concat(teams.Select(e => e.Entity.ColorId)).Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToArray();
+        var query = TeamColors.AsNoTracking().Where(c => ids.Contains(c.Id));
+        var colors = useAsync ? await query.ToListAsync(ct) : query.ToList();
+        var byId = colors.ToDictionary(c => c.Id);
+        foreach (var color in ChangeTracker.Entries<TeamColorEntity>().Where(e => e.State != EntityState.Deleted))
+            if (ids.Contains(color.Entity.Id)) byId[color.Entity.Id] = color.Entity;
+        TeamColorEntity? Find(Guid? id) => id.HasValue ? byId.GetValueOrDefault(id.Value) : null;
+        foreach (var entry in matches)
+        {
+            if (entry.State == EntityState.Added || entry.Property(x => x.TeamAColorId).IsModified)
+                entry.Entity.CaptureTeamColorSnapshot(true, Find(entry.Entity.TeamAColorId));
+            if (entry.State == EntityState.Added || entry.Property(x => x.TeamBColorId).IsModified)
+                entry.Entity.CaptureTeamColorSnapshot(false, Find(entry.Entity.TeamBColorId));
+        }
+        foreach (var entry in teams) entry.Entity.CaptureColorSnapshot(Find(entry.Entity.ColorId));
     }
 
     private void ApplyTimestamps()

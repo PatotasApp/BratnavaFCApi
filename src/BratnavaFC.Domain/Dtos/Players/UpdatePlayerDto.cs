@@ -16,4 +16,5 @@ public sealed record UpdatePlayerDto(
     int? FootworkRating = null,
     int? ReflexRating = null,
     int? PositioningRating = null,
-    bool UpdateGoalkeeperRatings = false);
+    bool UpdateGoalkeeperRatings = false,
+    bool? GuestHasGroupAccess = null);

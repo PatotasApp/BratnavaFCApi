@@ -347,8 +347,8 @@ public sealed class TeamBuilderService : ITeamBuilderService
                 m.TeamBGoals,
                 m.PlaceName,
                 m.ChampionshipId,
-                ColorA  = m.TeamAColor != null ? m.TeamAColor.HexValue : null,
-                ColorB  = m.TeamBColor != null ? m.TeamBColor.HexValue : null,
+                ColorA  = m.TeamAColorHexSnapshot ?? (m.TeamAColor != null ? m.TeamAColor.HexValue : null),
+                ColorB  = m.TeamBColorHexSnapshot ?? (m.TeamBColor != null ? m.TeamBColor.HexValue : null),
                 Players = m.Players.Select(mp => new { mp.Id, mp.PlayerId, mp.Team, mp.DidNotPlay, mp.IsMvp }).ToList(),
                 Goals   = m.Goals.Select(g => new { g.ScorerMatchPlayerId, g.AssistMatchPlayerId, g.IsOwnGoal }).ToList(),
             })
