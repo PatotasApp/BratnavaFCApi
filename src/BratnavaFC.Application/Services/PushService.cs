@@ -93,6 +93,7 @@ public class PushService : IPushService
         Guid? groupId = null)
     {
         groupId ??= GroupIdFromData(data);
+        if ((await FilterGuestRecipientsAsync([userId], groupId, data, cancellationToken)).Count == 0) return;
         var tokens = await _context.PushTokens
             .Where(t => t.UserId == userId && t.IsActive)
             .Select(t => t.Token)
@@ -136,10 +137,11 @@ public class PushService : IPushService
         }
 
         var userIds = await _context.Players
-            .Where(p => p.GroupId == groupId && p.UserId != null && !p.IsGuest)
+            .Where(p => p.GroupId == groupId && p.UserId != null && (!p.IsGuest || (p.GuestHasGroupAccess && p.Status == Domain.Enums.Status.Active)))
             .Select(p => p.UserId!.Value)
             .Distinct()
             .ToListAsync(cancellationToken);
+        userIds = await FilterGuestRecipientsAsync(userIds, groupId, data, cancellationToken);
 
         // Persiste no sininho usando title/body do payload data
         data.TryGetValue("title", out var inboxTitle);
@@ -222,6 +224,7 @@ public class PushService : IPushService
         CancellationToken cancellationToken = default)
     {
         groupId ??= GroupIdFromData(data);
+        userIds = await FilterGuestRecipientsAsync(userIds, groupId, data, cancellationToken);
         if (userIds.Count == 0)
         {
             _logger.LogWarning("[Push DataOnly] Nenhum usuário destinatário para a notificação.");
@@ -295,7 +298,7 @@ public class PushService : IPushService
     {
         var groupName = await GetGroupNameAsync(groupId, cancellationToken);
         var userIds = await _context.Players
-            .Where(p => p.GroupId == groupId && p.UserId != null && !p.IsGuest)
+            .Where(p => p.GroupId == groupId && p.UserId != null && (!p.IsGuest || (p.GuestHasGroupAccess && p.Status == Domain.Enums.Status.Active)))
             .Select(p => p.UserId!.Value)
             .Distinct()
             .ToListAsync(cancellationToken);
@@ -345,6 +348,7 @@ public class PushService : IPushService
         Guid? groupId = null)
     {
         groupId ??= GroupIdFromData(data);
+        userIds = await FilterGuestRecipientsAsync(userIds, groupId, data, cancellationToken);
         if (userIds.Count == 0)
         {
             _logger.LogWarning("[Push] Nenhum usuário destinatário para a notificação {Title}.", title);
@@ -449,6 +453,48 @@ public class PushService : IPushService
     private static Guid? GroupIdFromData(Dictionary<string, string>? data) =>
         data is not null && data.TryGetValue("groupId", out var raw) && Guid.TryParse(raw, out var id)
             ? id : null;
+
+    private async Task<List<Guid>> FilterGuestRecipientsAsync(List<Guid> userIds, Guid? groupId,
+        Dictionary<string, string>? data, CancellationToken ct)
+    {
+        if (!groupId.HasValue || userIds.Count == 0) return userIds;
+        var memberships = await _context.Players.AsNoTracking()
+            .Where(p => p.GroupId == groupId.Value && p.UserId != null && userIds.Contains(p.UserId.Value))
+            .Select(p => new { p.Id, UserId = p.UserId!.Value, p.IsGuest, p.GuestHasGroupAccess })
+            .ToListAsync(ct);
+        var guests = memberships.Where(p => p.IsGuest && !memberships.Any(m => m.UserId == p.UserId && !m.IsGuest)).ToList();
+        if (guests.Count == 0) return userIds;
+
+        var type = data?.GetValueOrDefault("type") ?? "";
+        var isCalendarEvent = type is "event_created" or "event_deleted" or "event_reminder";
+        var isPollEvent = false;
+        if (type.StartsWith("poll_", StringComparison.Ordinal) &&
+            Guid.TryParse(data?.GetValueOrDefault("pollId"), out var pollId))
+            isPollEvent = await _context.Polls.AsNoTracking().AnyAsync(p => p.Id == pollId && p.GroupId == groupId.Value && p.Type == "event" && p.AllowGuests, ct);
+
+        var matchType = type is "match_invite" or "match_invite_reminder" or "match_started" or "match_ended" or
+            "match_finalized" or "teams_assigned" or "match_mvp" or "mvp_voting_reminder" or
+            "match_waiting_list" or "match_waiting_promoted" or "match_application_invite" or
+            "match_application_closed" or "match_application_rejected";
+        var hasMatchId = Guid.TryParse(data?.GetValueOrDefault("matchId"), out var matchId);
+        var blocked = new HashSet<Guid>();
+        foreach (var group in guests.GroupBy(p => p.UserId))
+        {
+            var allowed = group.Any(p => p.GuestHasGroupAccess) && (isCalendarEvent || isPollEvent);
+            if (!allowed && matchType && hasMatchId)
+                foreach (var guest in group)
+                {
+                    allowed = (await GuestMatchInvitations.MatchIdsAsync(_context, groupId.Value, guest.Id, guest.UserId, ct)).Contains(matchId);
+                    if (!allowed && (type is "match_application_closed" or "match_application_rejected"))
+                        allowed = await _context.MatchApplications.AsNoTracking().AnyAsync(a => a.GroupId == groupId.Value &&
+                            a.MatchId == matchId && a.UserId == guest.UserId && a.Source == MatchApplicationSource.AdminInvite &&
+                            (a.GuestPlayerId == null || a.GuestPlayerId == guest.Id), ct);
+                    if (allowed) break;
+                }
+            if (!allowed) blocked.Add(group.Key);
+        }
+        return userIds.Where(id => !blocked.Contains(id)).ToList();
+    }
 
     private static Dictionary<string, string> EnrichContext(
         Dictionary<string, string>? data,
