@@ -21,6 +21,21 @@ namespace BranavaFC.Tests;
 public sealed class MatchServiceTests
 {
     [Fact]
+    public async Task AdminCanAddExistingGuestWithoutAccountToMatch()
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        var guest = new PlayerEntity("Convidado sem conta", null, group.Id, 0, false, true);
+        db.Players.Add(guest); await db.SaveChangesAsync();
+        var sut = CreateSut(db, BuildRepoMock(db));
+        var match = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(1), "Campo");
+        (await sut.Create(group.Id, match, CancellationToken.None)).Success.Should().BeTrue();
+        var result = await sut.InviteLinkedGuestAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None);
+        result.Success.Should().BeTrue(result.Error);
+        match.Players.Should().ContainSingle(p => p.PlayerId == guest.Id && p.InviteResponse == InviteResponse.Accepted);
+    }
+
+    [Fact]
     public async Task GuestIsIncludedButCannotRespondUntilInvitedToThatMatch()
     {
         await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
