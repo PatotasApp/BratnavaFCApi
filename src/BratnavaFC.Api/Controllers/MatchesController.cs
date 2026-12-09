@@ -1011,6 +1011,15 @@ public class MatchesController : GroupAuthorizedController
         CancellationToken cancellationToken = default)
     {
         if (!await IsGroupMemberAsync(groupId, _db, cancellationToken)) return Forbid();
+        var currentUserId = GetCurrentUserId();
+        if (currentUserId.HasValue)
+        {
+            var guestPlayerId = await _db.Players.AsNoTracking()
+                .Where(p => p.GroupId == groupId && p.UserId == currentUserId.Value && p.IsGuest)
+                .Select(p => (Guid?)p.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (guestPlayerId.HasValue) playerId = guestPlayerId;
+        }
         var result = await _service.GetHistoryAsync(groupId, take, skip, cancellationToken, playerId, includeChampionships);
         if (!result.Success) return BadRequest(new { error = result.Error });
         return Ok(result);

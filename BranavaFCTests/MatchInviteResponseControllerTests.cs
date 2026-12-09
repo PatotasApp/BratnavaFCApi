@@ -21,6 +21,26 @@ namespace BranavaFC.Tests;
 /// </summary>
 public sealed class MatchInviteResponseControllerTests
 {
+    [Theory]
+    [InlineData("User")]
+    [InlineData("Admin")]
+    public async Task GuestHistoryIsAlwaysFilteredToOwnPlayer(string role)
+    {
+        var userId = Guid.NewGuid();
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = new GroupEntity("G", null, Guid.NewGuid());
+        var guest = new PlayerEntity("Convidado", userId, group.Id, 0, false, true);
+        guest.SetGuestGroupAccess(true);
+        db.Groups.Add(group); db.Players.Add(guest);
+        await db.SaveChangesAsync();
+        var service = Service();
+        service.Setup(s => s.GetHistoryAsync(group.Id, 20, 0, It.IsAny<CancellationToken>(), guest.Id, false))
+            .ReturnsAsync(Result<PagedResultDto<MatchHistoryItemDto>>.Ok(new PagedResultDto<MatchHistoryItemDto>()));
+        var controller = Sut(db, service, userId, role);
+        (await controller.GetHistory(group.Id, 20, 0, Guid.NewGuid(), false, CancellationToken.None))
+            .Should().BeOfType<OkObjectResult>();
+        service.Verify(s => s.GetHistoryAsync(group.Id, 20, 0, It.IsAny<CancellationToken>(), guest.Id, false), Times.Once);
+    }
     [Fact]
     public async Task OnlyGroupAdminCanCancelGuestInvite()
     {
