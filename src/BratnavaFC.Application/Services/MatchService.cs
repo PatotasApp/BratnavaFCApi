@@ -1912,26 +1912,10 @@ public sealed class MatchService : IMatchService
         if (dto is null)
             return Result<MatchMatchMakingDto>.Fail("Partida não encontrada.", ResultStatus.NotFound);
 
-        var missingProfileCount = await _context.MatchPlayers
-            .AsNoTracking()
-            .Where(mp => mp.MatchId == matchId
-                && mp.Player!.Status == Status.Active
-                && mp.InviteResponse == InviteResponse.Accepted
-                && !mp.IsGoalkeeper
-                && !mp.DidNotPlay && !mp.Player.IsGoalkeeper
-                && (mp.Player.AttackRating == null
-                    || mp.Player.DefenseRating == null
-                    || mp.Player.OverallRating == null))
-            .CountAsync(ct);
-
         var finalizedMatchCount = await new ChampionshipStatsSource(_context).CountDrawGamesUpToThreeAsync(groupId, ct);
 
-        dto.CanGenerateByProfile = missingProfileCount == 0;
-        dto.ProfileGenerationBlockedReason = missingProfileCount == 0
-            ? null
-            : missingProfileCount == 1
-                ? "1 jogador de linha ainda não tem o perfil completo. Cadastre ataque, defesa e físico."
-                : $"{missingProfileCount} jogadores de linha ainda não têm o perfil completo. Cadastre ataque, defesa e físico.";
+        dto.CanGenerateByProfile = true;
+        dto.ProfileGenerationBlockedReason = null;
         dto.CanGenerateByAlgorithm = finalizedMatchCount >= 3;
         dto.AlgorithmGenerationBlockedReason = ChampionshipStatsSource.AlgorithmBlockedReason(finalizedMatchCount);
 

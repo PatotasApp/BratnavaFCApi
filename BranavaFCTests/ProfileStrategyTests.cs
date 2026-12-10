@@ -11,7 +11,7 @@ namespace BranavaFC.Tests;
 /// Testes unitários para ProfileStrategy.
 ///
 /// Regras cobertas:
-///   - Validação: todos os jogadores de linha precisam dos 3 ratings; sem eles → resultado vazio.
+///   - Notas ausentes usam estimativas neutras sem bloquear o sorteio.
 ///   - Goleiros sempre ficam em Unassigned (sem necessidade de rating).
 ///   - Classificação: attack > defense = Ofensivo | defense > attack = Defensivo | igual = Neutro.
 ///   - Redistribuição de neutros: preenche o grupo com menos jogadores.
@@ -41,12 +41,12 @@ public class ProfileStrategyTests
         result.Options.Should().BeEmpty();
     }
 
-    // ── 2. Validação: sem rating → resultado vazio ────────────────────────────
+    // ── 2. Notas incompletas ─────────────────────────────────────────────────
 
     [Fact]
-    public async Task AnyFieldPlayerWithoutAllRatings_ReturnsEmpty()
+    public async Task AnyFieldPlayerWithoutAllRatings_StillGeneratesTeams()
     {
-        // Jogador "NoRating" não tem nenhum rating → deve impedir o algoritmo
+        // Jogador sem notas é incluído usando estimativas neutras.
         var players = TestHelpers.Players(
             ("A", false), ("B", false), ("NoRating", false), ("D", false));
 
@@ -62,13 +62,12 @@ public class ProfileStrategyTests
 
         var result = await Build(stats).GenerateTeamsAsync(players, DefaultSettings);
 
-        result.Options.Should().HaveCount(1, "resultado vazio retorna 1 opção com todos em Unassigned");
-        result.Options.First().TeamA.Should().BeEmpty();
-        result.Options.First().TeamB.Should().BeEmpty();
+        result.Options.Should().NotBeEmpty();
+        result.Options.First().TeamA.Concat(result.Options.First().TeamB).Should().HaveCount(4);
     }
 
     [Fact]
-    public async Task FieldPlayerMissingOneRating_ReturnsEmpty()
+    public async Task FieldPlayerMissingOneRating_StillGeneratesTeams()
     {
         // "Partial" tem attack e defense mas não tem physical
         var players = TestHelpers.Players(("A", false), ("Partial", false));
@@ -94,8 +93,7 @@ public class ProfileStrategyTests
         var settings = new TeamGenerationSettings { PlayersPerTeam = 1, IncludeGoalkeepers = false };
         var result   = await Build(stats).GenerateTeamsAsync(players, settings);
 
-        result.Options.First().TeamA.Should().BeEmpty(
-            "um jogador sem rating físico impede o algoritmo");
+        result.Options.First().TeamA.Concat(result.Options.First().TeamB).Should().HaveCount(2);
     }
 
     // ── 3. Goleiros sempre em Unassigned ──────────────────────────────────────

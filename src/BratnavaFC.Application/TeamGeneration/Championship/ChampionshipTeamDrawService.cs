@@ -79,17 +79,6 @@ public sealed class ChampionshipTeamDrawService
         var statsById = statsResult.Data!;
         PlayerStats StatsOf(PlayerRequestDto p) => GetOrCreateStats(statsById, p.Id, p.Name);
 
-        if (strategy == StrategyType.Profile)
-        {
-            var unrated = pool.Where(p => !p.IsGoalkeeper).FirstOrDefault(p =>
-            {
-                var s = StatsOf(p);
-                return !s.IsPlayingAlternateRole && (!s.AttackRatingNorm.HasValue || !s.DefenseRatingNorm.HasValue || !s.PhysicalRatingNorm.HasValue);
-            });
-            if (unrated is not null)
-                return Fail($"Por perfil precisa das notas de ataque, defesa e físico de todos os jogadores de linha (falta {unrated.Name}).");
-        }
-
         if (strategy is StrategyType.Algorithm or StrategyType.Profile)
         {
             var candidates = pool.Select(p => new BalanceCandidate(p, StatsOf(p))).ToList();

@@ -31,17 +31,6 @@ public sealed class TeamGenerationService
         if (playersPerTeam < 1 || players.Select(p => p.Id).Distinct().Count() != players.Count)
             return Result<TeamsOptionsResultDto>.Fail("Confira a quantidade por time e a lista de jogadores.");
 
-        if (strategyType == StrategyType.Profile)
-        {
-            var fieldPlayers = players.Where(p => !p.IsGoalkeeper).ToList();
-            var profiles = await _statsService.EnrichPlayersAsync(fieldPlayers, cancellationToken);
-            if (!profiles.Success)
-                return Result<TeamsOptionsResultDto>.Fail(profiles.Error!, profiles.Status);
-            if (profiles.Data!.Any(s => !s.IsPlayingAlternateRole &&
-                (!s.AttackRatingNorm.HasValue || !s.DefenseRatingNorm.HasValue || !s.PhysicalRatingNorm.HasValue)))
-                return Result<TeamsOptionsResultDto>.Fail("Para sortear por perfil, informe as notas de ataque, defesa e físico dos jogadores de linha.");
-        }
-
         var settings = new TeamGenerationSettings
         {
             PlayersPerTeam     = playersPerTeam,
