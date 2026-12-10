@@ -70,6 +70,12 @@ public static class ApplicationDependencyInjection
             "0 12 * * *",
             utc);
 
+        recurringJobs.AddOrUpdate<CrmLeadReminderJob>(
+            "crm-lead-reminder",
+            job => job.ExecuteAsync(CancellationToken.None),
+            "0 12 * * *",
+            utc);
+
         recurringJobs.AddOrUpdate<IFailedJobCleanupJob>(
             "failed-job-cleanup",
             job => job.ExecuteAsync(CancellationToken.None),
@@ -81,7 +87,7 @@ public static class ApplicationDependencyInjection
         recurringJobs.RemoveIfExists("match-scheduler");
         recurringJobs.RemoveIfExists("birthday-daily");
 
-        logger.LogInformation("[Startup] 4 jobs recorrentes registrados, 2 removidos do storage.");
+        logger.LogInformation("[Startup] 5 jobs recorrentes registrados, 2 removidos do storage.");
     }
 
     private static void AddDomainServices(this IServiceCollection services)
@@ -114,6 +120,7 @@ public static class ApplicationDependencyInjection
         services.AddScoped<IPaymentService, PaymentService>();
         services.AddScoped<IPollService, PollService>();
         services.AddScoped<IPushService, PushService>();
+        services.AddScoped<CrmLeadReminderJob>();
         services.AddScoped<IAbsenceService, AbsenceService>();
         services.AddScoped<IBetService, BetService>();
         services.AddScoped<IMatchCardService, MatchCardService>();
