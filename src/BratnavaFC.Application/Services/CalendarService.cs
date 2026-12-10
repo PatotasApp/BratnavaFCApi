@@ -5,6 +5,8 @@ using BratnavaFC.Domain.Entities;
 using BratnavaFC.Domain.Enums;
 using BratnavaFC.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BratnavaFC.Application.Services;
 
@@ -34,13 +36,15 @@ public sealed class CalendarService : ICalendarService
     private readonly IHolidayService _holidays;
     private readonly IPushService _push;
     private readonly INotificationScheduler _scheduler;
+    private readonly ILogger<CalendarService> _logger;
 
-    public CalendarService(AppDbContext context, IHolidayService holidays, IPushService push, INotificationScheduler scheduler)
+    public CalendarService(AppDbContext context, IHolidayService holidays, IPushService push, INotificationScheduler scheduler, ILogger<CalendarService>? logger = null)
     {
         _context   = context;
         _holidays  = holidays;
         _push      = push;
         _scheduler = scheduler;
+        _logger = logger ?? NullLogger<CalendarService>.Instance;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -244,6 +248,7 @@ public sealed class CalendarService : ICalendarService
             category = categoryResult.Data!;
         }
 
+        var previous = (ev.Title, ev.Description, ev.EventDate, ev.EventTime, ev.TimeTBD, ev.CategoryId, ev.Icon);
         ev.Update(
             dto.Title,
             dto.Description,
@@ -255,6 +260,17 @@ public sealed class CalendarService : ICalendarService
 
         await _context.SaveChangesAsync(ct);
         await _scheduler.RescheduleCalendarRemindersAsync(ev.Id, groupId, ev.Title, ev.EventDate, ev.EventTime, ct);
+        if (previous != (ev.Title, ev.Description, ev.EventDate, ev.EventTime, ev.TimeTBD, ev.CategoryId, ev.Icon))
+        {
+            try
+            {
+                var time = ev.EventTime.HasValue ? $" às {ev.EventTime.Value:HH:mm}" : " (horário a confirmar)";
+                await _push.SendToGroupAsync(groupId, "Evento atualizado",
+                    $"O evento \"{ev.Title}\" foi atualizado: {ev.EventDate:dd/MM/yyyy}{time}. Confira os detalhes.",
+                    new Dictionary<string, string> { ["type"] = "event_updated", ["groupId"] = groupId.ToString(), ["eventId"] = ev.Id.ToString() }, ct);
+            }
+            catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar atualização do evento {EventId}.", eventId); }
+        }
 
         return Result<CalendarEventDto>.Ok(MapEventToDto(ev, category), "Evento atualizado com sucesso.");
     }

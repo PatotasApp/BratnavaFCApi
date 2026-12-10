@@ -641,7 +641,7 @@ public sealed class PaymentService : IPaymentService
                 .ToListAsync(ct);
 
             if (affectedUserIds.Count > 0)
-                _ = NotifyBulkDiscountAsync(groupId, chargeName, dto.Discount, affectedUserIds, ct);
+                await NotifyBulkDiscountAsync(groupId, chargeName, dto.Discount, affectedUserIds, ct);
         }
 
         return Result.Ok("Desconto aplicado com sucesso.");
@@ -665,7 +665,7 @@ public sealed class PaymentService : IPaymentService
                 },
                 groupId: groupId);
         }
-        catch { /* notificação não crítica */ }
+        catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar desconto da cobrança {ChargeName} no grupo {GroupId}.", chargeName, groupId); }
     }
 
     public async Task<Result> UpsertExtraChargePaymentAsync(

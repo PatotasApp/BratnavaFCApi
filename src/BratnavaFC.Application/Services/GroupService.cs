@@ -593,6 +593,9 @@ public class GroupService : IGroupService
             _context.Groups.Update(group);
             await _context.SaveChangesAsync(cancellationToken);
 
+            if (targetUserId != requestingUserId)
+                await NotifyGroupUserSafelyAsync(targetUserId, groupId, "Função alterada",
+                    $"Você não é mais administrador da patota \"{group.Name}\".", "admin_removed", cancellationToken);
             return Result.Ok("Admin removido com sucesso.");
         }
         catch (Exception ex)
@@ -651,6 +654,8 @@ public class GroupService : IGroupService
             _context.Groups.Update(group);
             await _context.SaveChangesAsync(cancellationToken);
 
+            await NotifyGroupUserSafelyAsync(userId, groupId, "Função alterada",
+                $"Você não é mais responsável financeiro da patota \"{group.Name}\".", "financeiro_removed", cancellationToken);
             return Result.Ok("Financeiro removido com sucesso.");
         }
         catch (Exception ex)
@@ -788,6 +793,7 @@ public class GroupService : IGroupService
     public async Task<Result> CancelInviteAsync(Guid groupId, Guid inviteId, CancellationToken cancellationToken)
     {
         var invite = await _context.GroupInvites
+            .Include(i => i.Group)
             .FirstOrDefaultAsync(i => i.Id == inviteId && i.GroupId == groupId && i.Status == GroupInviteStatus.Pending, cancellationToken);
 
         if (invite == null)
@@ -796,6 +802,8 @@ public class GroupService : IGroupService
         _context.GroupInvites.Remove(invite);
         await _context.SaveChangesAsync(cancellationToken);
 
+        await NotifyGroupUserSafelyAsync(invite.TargetUserId, groupId, "Convite cancelado",
+            $"O convite para entrar na patota \"{invite.Group?.Name ?? "patota"}\" foi cancelado.", "group_invite_cancelled", cancellationToken);
         return Result.Ok("Convite cancelado.");
     }
 
@@ -906,7 +914,7 @@ public class GroupService : IGroupService
             _context.GroupInvites.Update(invite);
             await _context.SaveChangesAsync(cancellationToken);
 
-            _ = NotifyAdminsInviteAcceptedAsync(invite.GroupId, thePlayer.Name, invite.Group.Name, cancellationToken);
+            await NotifyAdminsInviteAcceptedAsync(invite.GroupId, thePlayer.Name, invite.Group.Name, cancellationToken);
 
             return Result.Ok("Convite aceito com sucesso.");
         }
@@ -934,6 +942,16 @@ public class GroupService : IGroupService
             _context.GroupInvites.Update(invite);
             await _context.SaveChangesAsync(cancellationToken);
 
+            try
+            {
+                var name = await _context.Users.AsNoTracking().Where(u => u.Id == userId)
+                    .Select(u => (u.FirstName + " " + u.LastName).Trim()).FirstOrDefaultAsync(cancellationToken);
+                await _push.SendToGroupAdminsAsync(invite.GroupId, "Convite recusado",
+                    $"{name ?? "Um jogador"} recusou o convite para entrar na patota.",
+                    new Dictionary<string, string> { ["type"] = "group_invite_rejected", ["groupId"] = invite.GroupId.ToString() },
+                    cancellationToken);
+            }
+            catch (Exception ex) { _logger.LogWarning(ex, "Falha ao avisar administradores da recusa do convite {InviteId}.", inviteId); }
             return Result.Ok("Convite rejeitado com sucesso.");
         }
         catch (Exception ex)
@@ -944,6 +962,16 @@ public class GroupService : IGroupService
     }
 
     // ── Notificações ──────────────────────────────────────────────────────────
+
+    private async Task NotifyGroupUserSafelyAsync(Guid userId, Guid groupId, string title, string body, string type, CancellationToken ct)
+    {
+        try
+        {
+            await _push.SendToUserAsync(userId, title, body,
+                new Dictionary<string, string> { ["type"] = type, ["groupId"] = groupId.ToString() }, ct, groupId);
+        }
+        catch (Exception ex) { _logger.LogWarning(ex, "Falha ao enviar notificação {Type} ao usuário {UserId}.", type, userId); }
+    }
 
     private Task NotifyUserPromotedAdminAsync(Guid userId, string groupName, Guid groupId, CancellationToken ct) =>
         _push.SendToUserAsync(
@@ -974,7 +1002,8 @@ public class GroupService : IGroupService
 
     /// <summary>
     /// Notifica admins do grupo quando um convite é aceito.
-    /// Fire-and-forget — não bloqueia a resposta do endpoint.
+    /// Aguarda o envio enquanto os serviços e o contexto da requisição estão disponíveis.
+    /// Falhas na notificação não desfazem o aceite já salvo.
     /// </summary>
     private async Task NotifyAdminsInviteAcceptedAsync(Guid groupId, string playerName, string groupName, CancellationToken ct)
     {
@@ -987,7 +1016,10 @@ public class GroupService : IGroupService
                 data:  new Dictionary<string, string> { ["type"] = "invite_accepted", ["groupId"] = groupId.ToString() },
                 ct);
         }
-        catch { /* notificação não crítica */ }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Não foi possível avisar os administradores sobre o aceite do convite. GroupId={GroupId}", groupId);
+        }
     }
 
     public async Task<Result> CreatorLeaveGroupAsync(Guid groupId, Guid requestingUserId, CreatorLeaveGroupDto dto, CancellationToken cancellationToken)
