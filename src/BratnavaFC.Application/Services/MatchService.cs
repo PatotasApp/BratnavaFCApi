@@ -1262,6 +1262,19 @@ public sealed class MatchService : IMatchService
         return Result.Ok(dto is null ? "Gol removido." : "Autor do gol atualizado.");
     }
 
+    public async Task<Result> ClearGoalAuthorAsync(Guid groupId, Guid matchId, Guid goalId, CancellationToken ct)
+    {
+        var match = await _context.Matches.Include(m => m.Players).Include(m => m.Goals)
+            .FirstOrDefaultAsync(m => m.Id == matchId && m.GroupId == groupId, ct);
+        if (match is null) return Result.Fail("Partida não encontrada.", ResultStatus.NotFound);
+        var goal = match.Goals.FirstOrDefault(g => g.Id == goalId);
+        if (goal is null) return Result.Fail("Gol não encontrado.", ResultStatus.NotFound);
+        match.ClearGoalAuthor(goalId);
+        _context.Goals.Remove(goal);
+        await _context.SaveChangesAsync(ct);
+        return Result.Ok("Autor e assistência removidos do gol.");
+    }
+
     public async Task<Result> UpdateGoalAsync(Guid groupId, Guid matchId, Guid goalId, UpdateGoalRequestDto dto, CancellationToken ct)
     {
         var groupCheck = await EnsureGroupExistsAsync(groupId, ct);

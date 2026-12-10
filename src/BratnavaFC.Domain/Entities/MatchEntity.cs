@@ -753,6 +753,23 @@ public class MatchEntity : BaseEntity
         RecalculateScoreFromGoals();
     }
 
+    public void ClearGoalAuthor(Guid goalId)
+    {
+        if (Status != MatchStatus.Started && Status != MatchStatus.PostGame)
+            throw new InvalidOperationException("So e possivel alterar gols durante ou apos a partida.");
+        var goal = Goals.FirstOrDefault(g => g.Id == goalId)
+            ?? throw new InvalidOperationException("Gol nao encontrado.");
+        var scorer = Players.FirstOrDefault(p => p.Id == goal.ScorerMatchPlayerId);
+        if (scorer is null || scorer.Team is not (1 or 2))
+            throw new InvalidOperationException("Nao foi possivel identificar o time do gol.");
+        var team = goal.IsOwnGoal ? (scorer.Team == 1 ? 2 : 1) : scorer.Team;
+        var time = goal.TimeSeconds is int seconds ? $"{seconds / 60:00}:{seconds % 60:00}" : null;
+        Goals.Remove(goal);
+        if (team == 1) QuickTeamAGoals++; else QuickTeamBGoals++;
+        AddQuickGoalRecord(team, time);
+        RecalculateScoreFromGoals();
+    }
+
     private void RecalculateScoreFromGoals()
     {
         var countA = QuickTeamAGoals;

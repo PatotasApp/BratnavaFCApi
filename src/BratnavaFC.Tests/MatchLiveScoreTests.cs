@@ -6,6 +6,22 @@ namespace BratnavaFC.Tests;
 
 public sealed class MatchLiveScoreTests
 {
+    [Theory]
+    [InlineData(false, 1, 0)]
+    [InlineData(true, 0, 1)]
+    public void ClearingAuthor_PreservesCreditedTeamTimeAndScore(bool ownGoal, int expectedA, int expectedB)
+    {
+        var (match, teamA, _) = StartedMatch();
+        match.AddGoalByMatchPlayer(teamA.Id, null, 990, ownGoal);
+        var goalId = Assert.Single(match.Goals).Id;
+        match.ClearGoalAuthor(goalId);
+        Assert.Empty(match.Goals);
+        var anonymous = Assert.Single(match.GetQuickGoals());
+        Assert.Equal(ownGoal ? 2 : 1, anonymous.Team);
+        Assert.Equal("16:30", anonymous.Time);
+        Assert.Equal(expectedA, match.TeamAGoals);
+        Assert.Equal(expectedB, match.TeamBGoals);
+    }
     [Fact]
     public void QuickGoals_KeepIndividualTimesWhenOneIsRemoved()
     {

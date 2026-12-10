@@ -913,6 +913,19 @@ public class MatchesController : GroupAuthorizedController
         return ToResponse(result);
     }
 
+    [HttpPut("group/{groupId:guid}/{matchId:guid}/goals/{goalId:guid}/clear-author")]
+    public async Task<IActionResult> ClearGoalAuthor(Guid groupId, Guid matchId, Guid goalId, CancellationToken ct)
+    {
+        if (!await CanManageGoalsAsync(groupId, matchId, ct)) return Forbid();
+        try
+        {
+            var result = await _service.ClearGoalAuthorAsync(groupId, matchId, goalId, ct);
+            await NotifyMatchChangedIfSuccess(result, groupId, matchId, "match.goal.changed", ct);
+            return ToResponse(result);
+        }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
+
     [HttpPut("group/{groupId:guid}/{matchId:guid}/goals/{goalId:guid}")]
     public async Task<IActionResult> UpdateGoal(
         Guid groupId,
