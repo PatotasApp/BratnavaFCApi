@@ -24,6 +24,24 @@ public sealed class GodModeController : BaseApiController
     }
 
     public sealed record NotifyRequest(string Title, string Body);
+    public sealed record RetrospectiveAccessRequest(bool Enabled);
+
+    [HttpGet("groups/{groupId:guid}/retrospective")]
+    public async Task<IActionResult> GetRetrospectiveAccess(Guid groupId, CancellationToken ct)
+    {
+        var group = await _db.Groups.AsNoTracking().FirstOrDefaultAsync(g => g.Id == groupId, ct);
+        return group is null ? NotFound() : Ok(new { enabled = group.RetrospectiveEnabled });
+    }
+
+    [HttpPut("groups/{groupId:guid}/retrospective")]
+    public async Task<IActionResult> SetRetrospectiveAccess(Guid groupId, [FromBody] RetrospectiveAccessRequest request, CancellationToken ct)
+    {
+        var group = await _db.Groups.FirstOrDefaultAsync(g => g.Id == groupId, ct);
+        if (group is null) return NotFound();
+        group.SetRetrospectiveEnabled(request.Enabled);
+        await _db.SaveChangesAsync(ct);
+        return Ok(new { enabled = group.RetrospectiveEnabled });
+    }
 
     /// <summary>Envia notificação para todos os jogadores de um grupo.</summary>
     [HttpPost("groups/{groupId:guid}/notify")]

@@ -1108,6 +1108,9 @@ namespace BratnavaFC.Infrastructure.Migrations
                     b.Property<DateTimeOffset?>("ScheduleMatchDate")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("RetrospectiveEnabled")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("ShowGoalsToGuests")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")

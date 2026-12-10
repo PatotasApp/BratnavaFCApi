@@ -409,9 +409,16 @@ public sealed class PlayerRetrospectiveServiceTests
     }
 }
 
-/// <summary>A retrospectiva é só do admin da patota (e Admin/GodMode).</summary>
+/// <summary>A retrospectiva depende da liberação da patota e do vínculo.</summary>
 public sealed class RetrospectiveEndpointTests
 {
+    private static GroupEntity Group(Guid id, bool enabled)
+    {
+        var group = new GroupEntity("Patota", null, Guid.NewGuid());
+        typeof(BaseEntity).GetProperty("Id")!.SetValue(group, id);
+        group.SetRetrospectiveEnabled(enabled);
+        return group;
+    }
     private static (RetrospectiveController Sut, Mock<IPlayerRetrospectiveService> Service) CreateSut(
         AppDbContext db, Guid userId, string role)
     {
@@ -438,18 +445,49 @@ public sealed class RetrospectiveEndpointTests
             It.IsAny<DateOnly?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
 
     [Fact]
-    public async Task JogadorQueNaoEAdmin_Recebe403MesmoParaAPropria()
+    public async Task PatotaNaoLiberada_NegaMesmoAoMembro()
     {
-        await using var db = DbContextFactory.Create(nameof(JogadorQueNaoEAdmin_Recebe403MesmoParaAPropria));
+        await using var db = DbContextFactory.Create(nameof(PatotaNaoLiberada_NegaMesmoAoMembro));
         var userId = Guid.NewGuid();
         var groupId = Guid.NewGuid();
         var me = new PlayerEntity("Membro", userId, groupId, 3m, false);
+        db.Groups.Add(Group(groupId, false));
         db.Players.Add(me);
         await db.SaveChangesAsync();
         var (sut, service) = CreateSut(db, userId, "User");
 
         (await sut.Get(groupId, null, null, null, null, CancellationToken.None)).Should().BeOfType<ForbidResult>();
         (await sut.Get(groupId, me.Id, null, null, null, CancellationToken.None)).Should().BeOfType<ForbidResult>();
+        VerifyNotCalled(service);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PatotaLiberada_PermiteMensalistaEConvidado(bool isGuest)
+    {
+        await using var db = DbContextFactory.Create($"retrospective-{isGuest}");
+        var userId = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+        var player = new PlayerEntity("Jogador", userId, groupId, 3m, false);
+        if (isGuest) player.SetIsGuest(true);
+        db.Groups.Add(Group(groupId, true));
+        db.Players.Add(player);
+        await db.SaveChangesAsync();
+        var (sut, service) = CreateSut(db, userId, "User");
+        ((IStatusCodeActionResult)await sut.Get(groupId, null, null, null, null, CancellationToken.None)).StatusCode.Should().Be(200);
+        service.Verify(s => s.GetAsync(groupId, player.Id, null, null, null, true, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task PatotaLiberada_NegaQuemNaoTemVinculo()
+    {
+        await using var db = DbContextFactory.Create(nameof(PatotaLiberada_NegaQuemNaoTemVinculo));
+        var groupId = Guid.NewGuid();
+        db.Groups.Add(Group(groupId, true));
+        await db.SaveChangesAsync();
+        var (sut, service) = CreateSut(db, Guid.NewGuid(), "User");
+        (await sut.Get(groupId, null, null, null, null, CancellationToken.None)).Should().BeOfType<ForbidResult>();
         VerifyNotCalled(service);
     }
 
@@ -476,6 +514,7 @@ public sealed class RetrospectiveEndpointTests
         var groupId = Guid.NewGuid();
         var mine = new PlayerEntity("Admin", userId, groupId, 3m, false);
         var other = new PlayerEntity("Outro", null, groupId, 3m, false);
+        db.Groups.Add(Group(groupId, true));
         db.Players.AddRange(mine, other);
         db.GroupAdmins.Add(new GroupAdminEntity { UserId = userId, GroupId = groupId });
         await db.SaveChangesAsync();
@@ -497,6 +536,7 @@ public sealed class RetrospectiveEndpointTests
         var groupId = Guid.NewGuid();
         var beto = new PlayerEntity("Beto", null, groupId, 3m, false);
         var ana = new PlayerEntity("Ana", null, groupId, 3m, false);
+        db.Groups.Add(Group(groupId, true));
         db.Players.AddRange(beto, ana);
         await db.SaveChangesAsync();
         var (sut, service) = CreateSut(db, Guid.NewGuid(), "GodMode");
