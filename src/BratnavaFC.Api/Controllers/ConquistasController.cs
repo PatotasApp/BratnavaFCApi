@@ -2,6 +2,7 @@ using BratnavaFC.Application.Abstractions;
 using BratnavaFC.Infrastructure.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace BratnavaFC.Api.Controllers;
 
@@ -21,13 +22,32 @@ public sealed class ConquistasController : GroupAuthorizedController
         _db = db;
     }
 
-    /// <summary>Conquistas de todos os jogadores do grupo (qualquer membro pode ver).</summary>
+    [HttpGet("available-groups")]
+    public async Task<IActionResult> AvailableGroups(CancellationToken ct)
+    {
+        var userId = GetCurrentUserId();
+        if (!userId.HasValue) return Unauthorized();
+        var groups = await _db.Players.AsNoTracking()
+            .Where(p => p.UserId == userId && p.Status == Domain.Enums.Status.Active)
+            .Select(p => new { id = p.GroupId, name = p.Group.Name, playerId = p.Id })
+            .OrderBy(p => p.name).ToListAsync(ct);
+        return Ok(groups);
+    }
+
+    /// <summary>Conquistas dos participantes da patota.</summary>
     [HttpGet("group/{groupId:guid}")]
     public async Task<IActionResult> GetGroup(Guid groupId, [FromQuery] Guid? seasonId, CancellationToken ct)
     {
-        if (!await IsGroupMemberAsync(groupId, _db, ct)) return Forbid();
+        var hasGroupAccess = await IsGroupMemberAsync(groupId, _db, ct);
+        var userId = GetCurrentUserId();
+        if (!hasGroupAccess)
+        {
+            if (!userId.HasValue || !await _db.Players.AnyAsync(p => p.GroupId == groupId &&
+                p.UserId == userId && p.IsGuest && p.Status == Domain.Enums.Status.Active, ct)) return Forbid();
+        }
 
         var data = await _conquistas.GetGroupConquistasAsync(groupId, seasonId, ct);
+        if (!hasGroupAccess) data.Players = data.Players.Where(p => p.UserId == userId).ToList();
         return Ok(new { data });
     }
 
