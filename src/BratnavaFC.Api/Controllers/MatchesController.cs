@@ -1161,7 +1161,7 @@ public class MatchesController : GroupAuthorizedController
     {
         if (!await IsGroupAdminAsync(groupId, _db, ct))
         {
-            if (dto.Type is not (Domain.Enums.MatchEventType.GolTimeA or Domain.Enums.MatchEventType.GolTimeB) ||
+            if (dto.Type is not (Domain.Enums.MatchEventType.GolTimeA or Domain.Enums.MatchEventType.GolTimeB or Domain.Enums.MatchEventType.Jogada) ||
                 !await IsGroupMemberAsync(groupId, _db, ct) ||
                 !await _db.Matches.AnyAsync(m => m.Id == matchId && m.GroupId == groupId && m.Status == Domain.Enums.MatchStatus.Started, ct)) return Forbid();
         }

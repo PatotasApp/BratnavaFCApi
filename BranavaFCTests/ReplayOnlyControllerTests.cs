@@ -19,6 +19,47 @@ namespace BranavaFC.Tests;
 public class ReplayOnlyControllerTests
 {
     [Fact]
+    public async Task MemberCanPublishPlayOnlyDuringOwnGroupsStartedMatch()
+    {
+        await using var db = DbContextFactory.Create(nameof(MemberCanPublishPlayOnlyDuringOwnGroupsStartedMatch));
+        var groupId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var a = new PlayerEntity("A", userId, groupId, 0, false);
+        var b = new PlayerEntity("B", Guid.NewGuid(), groupId, 0, false);
+        var match = new MatchEntity(groupId, DateTime.UtcNow, "Quadra");
+        match.AddPlayer(new MatchPlayerEntity(a.Id), a);
+        match.AddPlayer(new MatchPlayerEntity(b.Id), b);
+        match.OpenAcceptation();
+        match.AcceptInvite(a.Id);
+        match.AcceptInvite(b.Id);
+        match.GoToMatchMaking();
+        match.AssignTeams([a.Id], [b.Id]);
+        match.Start();
+        var beforeA = match.TeamAGoals;
+        var beforeB = match.TeamBGoals;
+        db.Players.AddRange(a, b);
+        db.Matches.Add(match);
+        await db.SaveChangesAsync();
+        var publisher = new Mock<IMatchEventPublisher>();
+        publisher.Setup(p => p.PublishAsync(groupId, match.Id, MatchEventType.Jogada, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<DateTimeOffset?>(), It.IsAny<CancellationToken>())).ReturnsAsync("ok");
+        var controller = new MatchesController(Mock.Of<IMatchService>(), db, publisher.Object,
+            Mock.Of<IReplayUrlService>(), Mock.Of<IHttpClientFactory>(), Mock.Of<IBetService>(), Mock.Of<IRealtimeNotifier>())
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, userId.ToString())], "test"))
+            }}
+        };
+
+        (await controller.PublishMatchEvent(groupId, match.Id, new PublishMatchEventRequest(MatchEventType.Jogada), CancellationToken.None)).Should().BeOfType<OkObjectResult>();
+        (await controller.PublishMatchEvent(Guid.NewGuid(), match.Id, new PublishMatchEventRequest(MatchEventType.Jogada), CancellationToken.None)).Should().BeOfType<ForbidResult>();
+        (await controller.PublishMatchEvent(groupId, Guid.NewGuid(), new PublishMatchEventRequest(MatchEventType.Jogada), CancellationToken.None)).Should().BeOfType<ForbidResult>();
+        match.TeamAGoals.Should().Be(beforeA);
+        match.TeamBGoals.Should().Be(beforeB);
+        publisher.Verify(p => p.PublishAsync(groupId, match.Id, MatchEventType.Jogada, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<DateTimeOffset?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task QuickGoal_PreservesPreviouslyRecordedDetailedAndOwnGoals()
     {
         await using var db = DbContextFactory.Create(nameof(QuickGoal_PreservesPreviouslyRecordedDetailedAndOwnGoals));
