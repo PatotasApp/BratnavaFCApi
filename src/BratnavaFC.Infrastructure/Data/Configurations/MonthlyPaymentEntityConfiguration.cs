@@ -15,7 +15,7 @@ public class MonthlyPaymentEntityConfiguration : IEntityTypeConfiguration<Monthl
         builder.Property(x => x.PlayerId).IsRequired();
         builder.Property(x => x.Year).IsRequired();
         builder.Property(x => x.Month).IsRequired();
-        builder.Property(x => x.Amount).IsRequired().HasColumnType("numeric(10,2)");
+        builder.Property(x => x.Amount).IsRequired().HasColumnType("numeric(10,2)").IsConcurrencyToken();
         builder.Property(x => x.Discount).IsRequired().HasDefaultValue(0m).HasColumnType("numeric(10,2)");
         builder.Property(x => x.DiscountReason).HasMaxLength(500);
         builder.Property(x => x.Status)

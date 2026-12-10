@@ -51,12 +51,25 @@ public sealed class MonthlyPaymentEntity : BaseEntity
 
     // ── Métodos de domínio ────────────────────────────────────────────────────
 
+    public void SetAmount(decimal amount)
+    {
+        if (amount < 0) throw new InvalidOperationException("Valor não pode ser negativo.");
+        Amount = amount;
+    }
+
+    public void SetPaidAt(DateTime paidAt)
+    {
+        if (Status != PaymentStatus.Paid) throw new InvalidOperationException("Mensalidade não está paga.");
+        PaidAt = paidAt.Kind == DateTimeKind.Utc ? paidAt : paidAt.ToUniversalTime();
+    }
+
     public void MarkAsPaid(Guid? adminId, string? proofBase64, string? proofFileName, string? proofMimeType)
     {
+        if (Status != PaymentStatus.Paid || proofBase64 is not null)
+            SetProof(proofBase64, proofFileName, proofMimeType);
         Status           = PaymentStatus.Paid;
-        PaidAt           = DateTime.UtcNow;
+        PaidAt         ??= DateTime.UtcNow;
         MarkedByAdminId  = adminId;
-        SetProof(proofBase64, proofFileName, proofMimeType);
     }
 
     public void MarkAsPending()
@@ -76,6 +89,8 @@ public sealed class MonthlyPaymentEntity : BaseEntity
         // Desconto cobre o total → marca como pago automaticamente
         if (Discount >= Amount)
         {
+            if (Status != PaymentStatus.Paid)
+                SetProof(null, null, null);
             Status = PaymentStatus.Paid;
             PaidAt = DateTime.UtcNow;
         }

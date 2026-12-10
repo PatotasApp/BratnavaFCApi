@@ -345,9 +345,9 @@ public class FinancialTransactionServiceTests
     }
 
     [Fact]
-    public async Task RecordOrRemove_FullDiscountAfterPayment_ShouldRemoveEntry()
+    public async Task RecordOrRemove_FullDiscountAfterPayment_ShouldPreserveEntry()
     {
-        await using var db = DbContextFactory.Create(nameof(RecordOrRemove_FullDiscountAfterPayment_ShouldRemoveEntry));
+        await using var db = DbContextFactory.Create(nameof(RecordOrRemove_FullDiscountAfterPayment_ShouldPreserveEntry));
         var sut      = MakeSut(db);
         var groupId  = Guid.NewGuid();
         var sourceId = Guid.NewGuid();
@@ -359,15 +359,33 @@ public class FinancialTransactionServiceTests
 
         (await db.GroupTransactions.CountAsync()).Should().Be(1);
 
-        // Desconto total → valor efetivo = 0 → deve remover
+        // Desconto total não comprova devolução de um recebimento anterior.
         await sut.RecordOrRemovePaymentEntryAsync(
             groupId, TransactionSourceType.MonthlyPayment, sourceId,
             0m, "Mensalidade", new DateOnly(2026, 5, 1), isPaid: true, null);
 
-        (await db.GroupTransactions.CountAsync()).Should().Be(0);
+        (await db.GroupTransactions.SingleAsync()).Amount.Should().Be(100m);
     }
 
     // ── SyncPaidPaymentsAsync ─────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Sync_ExistingEntryWithFullDiscount_PreservesReceivedMoney()
+    {
+        await using var db = DbContextFactory.Create(nameof(Sync_ExistingEntryWithFullDiscount_PreservesReceivedMoney));
+        var groupId = Guid.NewGuid();
+        var payment = new MonthlyPaymentEntity(groupId, Guid.NewGuid(), 2026, 5, 100m);
+        payment.ApplyDiscount(100m, "desconto", Guid.NewGuid());
+        db.MonthlyPayments.Add(payment);
+        db.GroupTransactions.Add(new GroupTransactionEntity(groupId, 100m, "Recebido",
+            new DateOnly(2026, 5, 1), TransactionSourceType.MonthlyPayment, payment.Id));
+        await db.SaveChangesAsync();
+        var result = await MakeSut(db).SyncPaidPaymentsAsync(groupId);
+        result.Success.Should().BeTrue();
+        var transaction = await db.GroupTransactions.SingleAsync();
+        transaction.Amount.Should().Be(100m);
+        transaction.Date.Should().Be(new DateOnly(2026, 5, 1));
+    }
 
     [Fact]
     public async Task Sync_NoOrphans_ShouldReturnZeroCreated()
@@ -395,9 +413,9 @@ public class FinancialTransactionServiceTests
     }
 
     [Fact]
-    public async Task Sync_LancamentoNoDia1DoMes_PassaParaADataDoPagamento()
+    public async Task Sync_LancamentoExistente_PreservaDataConciliada()
     {
-        await using var db = DbContextFactory.Create(nameof(Sync_LancamentoNoDia1DoMes_PassaParaADataDoPagamento));
+        await using var db = DbContextFactory.Create(nameof(Sync_LancamentoExistente_PreservaDataConciliada));
         var sut     = MakeSut(db);
         var groupId = Guid.NewGuid();
 
@@ -414,9 +432,9 @@ public class FinancialTransactionServiceTests
         var result = await sut.SyncPaidPaymentsAsync(groupId);
 
         result.Success.Should().BeTrue();
-        result.Data!.Updated.Should().Be(1);
+        result.Data!.Updated.Should().Be(0);
         var tx = await db.GroupTransactions.SingleAsync();
-        tx.Date.Should().Be(DateOnly.FromDateTime(payment.PaidAt!.Value));
+        tx.Date.Should().Be(new DateOnly(2026, 5, 1));
         tx.Amount.Should().Be(100m);
     }
 
@@ -488,9 +506,9 @@ public class FinancialTransactionServiceTests
     }
 
     [Fact]
-    public async Task Sync_StaleAmount_ShouldUpdateEntry()
+    public async Task Sync_ExistingEntry_PreservesAmountAndDate()
     {
-        await using var db = DbContextFactory.Create(nameof(Sync_StaleAmount_ShouldUpdateEntry));
+        await using var db = DbContextFactory.Create(nameof(Sync_ExistingEntry_PreservesAmountAndDate));
         var sut     = MakeSut(db);
         var groupId = Guid.NewGuid();
 
@@ -512,9 +530,10 @@ public class FinancialTransactionServiceTests
 
         result.Success.Should().BeTrue();
         result.Data!.Created.Should().Be(0);
-        result.Data.Updated.Should().Be(1, "deve detectar e corrigir o valor desatualizado");
+        result.Data.Updated.Should().Be(0, "não deve reescrever recebimentos existentes");
 
         var tx = await db.GroupTransactions.SingleAsync();
-        tx.Amount.Should().Be(70m, "deve refletir o valor efetivo após desconto");
+        tx.Amount.Should().Be(100m);
+        tx.Date.Should().Be(new DateOnly(2026, 5, 1));
     }
 }

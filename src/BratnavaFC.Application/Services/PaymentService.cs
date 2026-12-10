@@ -74,7 +74,7 @@ public sealed class PaymentService : IPaymentService
 
         // Só exibe meses até o atual (ano corrente) — meses futuros não são pendências
         var today    = DateTime.UtcNow;
-        var maxMonth = year == today.Year ? today.Month : 12;
+        var maxMonth = year < today.Year ? 12 : year == today.Year ? today.Month : 0;
 
         var rows = players.Select(p =>
         {
@@ -86,8 +86,10 @@ public sealed class PaymentService : IPaymentService
                            : joinYear >  year ? maxMonth + 1  // ainda não existia
                            : 1;                               // já era membro no ano todo
 
-            var count  = Math.Max(0, maxMonth - firstMonth + 1);
-            var months = Enumerable.Range(firstMonth, count).Select(m =>
+            var months = Enumerable.Range(1, 12)
+                .Where(m => (m >= firstMonth && m <= maxMonth) ||
+                    (year >= today.Year && recordMap[(p.Id, m)].Any(r => r.Status == PaymentStatus.Paid)))
+                .Select(m =>
             {
                 var rec = recordMap[(p.Id, m)].FirstOrDefault();
                 var effectiveFee = p.IsGoalkeeper
@@ -140,8 +142,10 @@ public sealed class PaymentService : IPaymentService
     public async Task<Result<(int Created, int Skipped)>> InitiateMonthlyAsync(
         Guid groupId, int year, int month, CancellationToken ct = default)
     {
-        if (month < 1 || month > 12)
+        if (year < 1 || year > 9998 || month < 1 || month > 12)
             return Result<(int Created, int Skipped)>.Fail("Mês deve estar entre 1 e 12.", ResultStatus.BadRequest);
+
+        var endOfMonth = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1);
 
         var settings = await _context.GroupSettings
             .AsNoTracking()
@@ -156,7 +160,8 @@ public sealed class PaymentService : IPaymentService
             .Where(p => p.GroupId == groupId
                      && !p.IsGuest
                      && p.UserId != null
-                     && p.Status == Status.Active)
+                     && p.Status == Status.Active
+                     && (p.JoinedAt ?? p.CreateDate) < endOfMonth)
             .Select(p => new { p.Id, p.IsGoalkeeper })
             .ToListAsync(ct);
 
@@ -224,9 +229,18 @@ public sealed class PaymentService : IPaymentService
                 return Result.Fail("Sem permissão para esta operação.", ResultStatus.Forbidden);
 
             // Jogador não pode aplicar desconto
-            if (dto.Discount.HasValue)
+            if (dto.Discount.HasValue || dto.Amount.HasValue || dto.ExpectedAmount.HasValue || dto.PaidAt.HasValue)
                 return Result.Fail("Sem permissão para esta operação.", ResultStatus.Forbidden);
         }
+
+        if (dto.Amount < 0)
+            return Result.Fail("Valor não pode ser negativo.", ResultStatus.BadRequest);
+        if (dto.PaidAt.HasValue && dto.Status != PaymentStatus.Paid)
+            return Result.Fail("A data de pagamento exige o status pago.", ResultStatus.BadRequest);
+
+        var playerExists = await _context.Players.AnyAsync(p => p.Id == dto.PlayerId && p.GroupId == groupId, ct);
+        if (!playerExists)
+            return Result.Fail("Jogador não encontrado na patota.", ResultStatus.NotFound);
 
         var settings = await _context.GroupSettings
             .AsNoTracking()
@@ -237,6 +251,14 @@ public sealed class PaymentService : IPaymentService
                                    && m.PlayerId == dto.PlayerId
                                    && m.Year     == dto.Year
                                    && m.Month    == dto.Month, ct);
+
+        if (record is not null && record.Status == PaymentStatus.Paid &&
+            ((dto.Discount ?? 0) > 0 || (dto.Amount.HasValue && dto.Amount.Value != record.Amount)
+             || (dto.PaidAt.HasValue && dto.PaidAt.Value.ToUniversalTime() != record.PaidAt)))
+            return Result.Fail("Não é possível alterar valor, desconto ou data de uma mensalidade paga. Confira o recebimento antes de alterar.", ResultStatus.Conflict);
+
+        if (record is not null && dto.ExpectedAmount.HasValue && record.Amount != dto.ExpectedAmount.Value)
+            return Result.Fail("O valor foi alterado por outra pessoa. Atualize a tela e tente novamente.", ResultStatus.Conflict);
 
         if (record is null)
         {
@@ -250,13 +272,15 @@ public sealed class PaymentService : IPaymentService
                 ? (settings?.GoalkeeperMonthlyFee ?? settings?.MonthlyFee ?? 0)
                 : (settings?.MonthlyFee ?? 0);
 
+            if (dto.ExpectedAmount.HasValue && dto.ExpectedAmount.Value != fee)
+                return Result.Fail("O valor foi alterado por outra pessoa. Atualize a tela e tente novamente.", ResultStatus.Conflict);
+
             record = new MonthlyPaymentEntity(groupId, dto.PlayerId, dto.Year, dto.Month, fee);
             await _context.MonthlyPayments.AddAsync(record, ct);
         }
 
-        // Captura o effective antes de aplicar o desconto — usado no caixa quando
-        // o desconto integral zera o effective mas auto-marca o registro como Paid.
-        var monthlyEffectiveBefore = Math.Max(0, record.Amount - record.Discount);
+        if (dto.Amount.HasValue && isAdmin)
+            record.SetAmount(dto.Amount.Value);
 
         if (dto.Discount.HasValue && isAdmin)
         {
@@ -273,13 +297,19 @@ public sealed class PaymentService : IPaymentService
                 dto.ProofBase64,
                 dto.ProofFileName,
                 dto.ProofMimeType);
+            if (dto.PaidAt.HasValue && isAdmin)
+                record.SetPaidAt(dto.PaidAt.Value);
         }
         else
         {
             record.MarkAsPending();
         }
 
-        await _context.SaveChangesAsync(ct);
+        try { await _context.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Result.Fail("A mensalidade foi alterada por outra pessoa. Atualize a tela e tente novamente.", ResultStatus.Conflict);
+        }
 
         // ── Caixa: registra/remove entrada automática ────────────────────────
         var monthlyPlayerName = await _context.Players
@@ -289,9 +319,7 @@ public sealed class PaymentService : IPaymentService
             .FirstOrDefaultAsync(ct);
 
         var monthlyEffectiveAfter = Math.Max(0, record.Amount - record.Discount);
-        var monthlyCaixaAmount    = record.Status == PaymentStatus.Paid && monthlyEffectiveAfter <= 0
-            ? monthlyEffectiveBefore
-            : monthlyEffectiveAfter;
+        var monthlyCaixaAmount    = monthlyEffectiveAfter;
 
         await _transactions.RecordOrRemovePaymentEntryAsync(
             groupId,
@@ -583,12 +611,8 @@ public sealed class PaymentService : IPaymentService
                      && dto.PlayerIds.Contains(p.PlayerId))
             .ToListAsync(ct);
 
-        // Captura o valor efetivo ANTES do desconto. Usado no caixa quando o
-        // desconto integral zera o effective: o pagamento auto-paga (Paid) mas
-        // amount - discount = 0 → usa effectiveBefore para registrar a entrada.
-        var effectiveBeforeMap = payments.ToDictionary(
-            p => p.Id,
-            p => Math.Max(0, p.Amount - p.Discount));
+        if (dto.Discount > 0 && payments.Any(p => p.Status == PaymentStatus.Paid))
+            return Result.Fail("Não é possível aplicar desconto a uma cobrança já paga. Confira o recebimento antes de alterar.", ResultStatus.Conflict);
 
         foreach (var payment in payments)
         {
@@ -620,12 +644,7 @@ public sealed class PaymentService : IPaymentService
                 var playerName   = playerMap.GetValueOrDefault(payment.PlayerId, "Jogador");
                 var effectiveAfter = Math.Max(0, payment.Amount - payment.Discount);
 
-                // Desconto integral auto-paga o registro (Discount >= Amount) mas zera
-                // o effective. Nesse caso usa effectiveBefore como valor no caixa —
-                // o admin está confirmando o recebimento do valor que era devido.
-                var caixaAmount = payment.Status == PaymentStatus.Paid && effectiveAfter <= 0
-                    ? effectiveBeforeMap.GetValueOrDefault(payment.Id)
-                    : effectiveAfter;
+                var caixaAmount = effectiveAfter;
 
                 await _transactions.RecordOrRemovePaymentEntryAsync(
                     groupId,
@@ -730,9 +749,8 @@ public sealed class PaymentService : IPaymentService
         if (payment is null)
             return Result.Fail("Pagamento não encontrado.", ResultStatus.NotFound);
 
-        // Captura o effective antes de aplicar o desconto — usado no caixa quando
-        // o desconto integral zera o effective mas auto-marca o registro como Paid.
-        var extraEffectiveBefore = Math.Max(0, payment.Amount - payment.Discount);
+        if (payment.Status == PaymentStatus.Paid && (dto.Discount ?? 0) > 0)
+            return Result.Fail("Não é possível aplicar desconto a uma cobrança já paga. Confira o recebimento antes de alterar.", ResultStatus.Conflict);
 
         if (dto.Discount.HasValue && isAdmin)
             payment.ApplyDiscount(dto.Discount.Value, dto.DiscountReason, actingUserId);
@@ -769,9 +787,7 @@ public sealed class PaymentService : IPaymentService
             .FirstOrDefaultAsync(ct);
 
         var extraEffectiveAfter = Math.Max(0, payment.Amount - payment.Discount);
-        var extraCaixaAmount    = payment.Status == PaymentStatus.Paid && extraEffectiveAfter <= 0
-            ? extraEffectiveBefore
-            : extraEffectiveAfter;
+        var extraCaixaAmount    = extraEffectiveAfter;
 
         await _transactions.RecordOrRemovePaymentEntryAsync(
             groupId,
@@ -832,7 +848,7 @@ public sealed class PaymentService : IPaymentService
         // Só retorna meses até o mês atual (para o ano corrente)
         // — meses futuros não existem como pendências
         var today    = DateTime.UtcNow;
-        var maxMonth = year == today.Year ? today.Month : 12;
+        var maxMonth = year < today.Year ? 12 : year == today.Year ? today.Month : 0;
 
         // Mês mínimo: jogador só é cobrado a partir do mês em que entrou na patota
         var joinYear   = player.JoinDate.Year;
@@ -841,8 +857,10 @@ public sealed class PaymentService : IPaymentService
                        : joinYear >  year ? maxMonth + 1
                        : 1;
 
-        var count  = Math.Max(0, maxMonth - firstMonth + 1);
-        var months = Enumerable.Range(firstMonth, count).Select(m =>
+        var months = Enumerable.Range(1, 12)
+            .Where(m => (m >= firstMonth && m <= maxMonth) ||
+                (year >= today.Year && recordMap[m].Any(r => r.Status == PaymentStatus.Paid)))
+            .Select(m =>
         {
             var rec = recordMap[m].FirstOrDefault();
             var effectiveFee = player.IsGoalkeeper
