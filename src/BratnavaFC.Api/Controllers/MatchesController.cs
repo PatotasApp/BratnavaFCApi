@@ -1131,7 +1131,10 @@ public class MatchesController : GroupAuthorizedController
             var queueId = await _eventPublisher.PublishAsync(groupId, matchId, dto.Type, dto.SecondsBeforeStart, dto.DurationSeconds, dto.EventTime, ct);
             if (dto.Type is Domain.Enums.MatchEventType.GolTimeA or Domain.Enums.MatchEventType.GolTimeB)
             {
-                var match = await _db.Matches.FirstOrDefaultAsync(m => m.Id == matchId && m.GroupId == groupId, ct);
+                var match = await _db.Matches
+                    .Include(m => m.Players)
+                    .Include(m => m.Goals)
+                    .FirstOrDefaultAsync(m => m.Id == matchId && m.GroupId == groupId, ct);
                 if (match is null) return NotFound(new { error = "Partida não encontrada." });
 
                 match.IncrementReplayGoal(dto.Type);
