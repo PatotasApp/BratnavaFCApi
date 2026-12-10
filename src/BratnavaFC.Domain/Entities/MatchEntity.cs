@@ -268,7 +268,6 @@ public class MatchEntity : BaseEntity
 
         ActualStartTime = DateTime.UtcNow;
         Status = MatchStatus.Started;
-        PlayGameClock(ActualStartTime.Value);
     }
 
     public void End()
@@ -332,17 +331,6 @@ public class MatchEntity : BaseEntity
     public void SetTeamColorsRandomly(IReadOnlyList<TeamColorEntity> colors)
     {
         EnsureStatus(MatchStatus.MatchMaking, "So e possivel setar cores quando a partida esta em MatchMaking.");
-        AssignRandomColors(colors);
-    }
-
-    public void InitializeTeamColorsRandomly(IReadOnlyList<TeamColorEntity> colors)
-    {
-        EnsureStatus(MatchStatus.Created, "As cores iniciais so podem ser definidas ao criar a partida.");
-        AssignRandomColors(colors);
-    }
-
-    private void AssignRandomColors(IReadOnlyList<TeamColorEntity> colors)
-    {
 
         if (colors == null || colors.Count == 0)
             throw new InvalidOperationException("Nao ha cores cadastradas para sortear.");

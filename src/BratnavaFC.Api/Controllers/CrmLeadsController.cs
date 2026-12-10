@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using BratnavaFC.Application.Abstractions;
 using BratnavaFC.Domain.Entities;
 using BratnavaFC.Domain.Enums;
 using BratnavaFC.Infrastructure.Data;
@@ -12,7 +11,7 @@ namespace BratnavaFC.Api.Controllers;
 [ApiController]
 [Route("api/admin/crm")]
 [Authorize(Roles = "GodMode")]
-public sealed class CrmLeadsController(AppDbContext db, IPushService? push = null, ILogger<CrmLeadsController>? logger = null) : ControllerBase
+public sealed class CrmLeadsController(AppDbContext db) : ControllerBase
 {
     private static readonly HashSet<string> Statuses = ["novo", "contato", "negociacao", "convertido", "perdido"];
     private static readonly Dictionary<string, string> StatusLabels = new()
@@ -90,7 +89,6 @@ public sealed class CrmLeadsController(AppDbContext db, IPushService? push = nul
         db.CrmLeads.Add(lead);
         db.CrmLeadActivities.Add(new CrmLeadActivityEntity { LeadId = lead.Id, ActorUserId = actor, Description = "Lead cadastrado" });
         await db.SaveChangesAsync(ct);
-        await NotifyNewOwnerAsync(lead, actor, ct);
         var names = await OwnerNames(lead.AssignedToUserId.HasValue ? [lead.AssignedToUserId.Value] : [], ct);
         return StatusCode(201, new { data = LeadDto(lead, names) });
     }
@@ -107,7 +105,6 @@ public sealed class CrmLeadsController(AppDbContext db, IPushService? push = nul
         if (lead.AssignedToUserId != input.AssignedToUserId && !await ValidOwner(input.AssignedToUserId, ct))
             return BadRequest(new { message = "Responsável deve ser um usuário GodMode ativo." });
 
-        var previousOwnerId = lead.AssignedToUserId;
         var changes = new List<string>();
         if (lead.Status != input.Status) changes.Add($"Status: {StatusLabels[lead.Status]} → {StatusLabels[input.Status!]}");
         if (lead.AssignedToUserId != input.AssignedToUserId)
@@ -134,22 +131,8 @@ public sealed class CrmLeadsController(AppDbContext db, IPushService? push = nul
         });
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException) { return Conflict(new { message = "Este lead foi atualizado por outra pessoa. Recarregue antes de salvar." }); }
-        if (previousOwnerId != lead.AssignedToUserId)
-            await NotifyNewOwnerAsync(lead, ActorId(), ct);
         var owners = await OwnerNames(lead.AssignedToUserId.HasValue ? [lead.AssignedToUserId.Value] : [], ct);
         return Ok(new { data = LeadDto(lead, owners) });
-    }
-
-    private async Task NotifyNewOwnerAsync(CrmLeadEntity lead, Guid actorId, CancellationToken ct)
-    {
-        if (push is null || !lead.AssignedToUserId.HasValue || lead.AssignedToUserId == actorId) return;
-        try
-        {
-            await push.SendToUserAsync(lead.AssignedToUserId.Value, "Novo lead atribuído",
-                $"Você é responsável pelo acompanhamento de \"{lead.GroupName}\".",
-                new Dictionary<string, string> { ["type"] = "crm_lead_assigned", ["leadId"] = lead.Id.ToString() }, ct);
-        }
-        catch (Exception ex) { logger?.LogWarning(ex, "Falha ao notificar responsável do lead {LeadId}.", lead.Id); }
     }
 
     private async Task<bool> ValidOwner(Guid? id, CancellationToken ct) => !id.HasValue ||

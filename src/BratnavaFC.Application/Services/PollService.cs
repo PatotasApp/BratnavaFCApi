@@ -732,7 +732,7 @@ public sealed class PollService : IPollService
                 pollId, groupId, poll.Title, poll.DeadlineDate, poll.DeadlineTime, ct);
 
             if (!dto.ClearDeadline && poll.DeadlineDate.HasValue)
-                await NotifyPollDeadlineChangedAsync(groupId, poll, ct);
+                _ = NotifyPollDeadlineChangedAsync(groupId, poll, ct);
 
             return Result.Ok();
         }
@@ -894,7 +894,7 @@ public sealed class PollService : IPollService
                 data:  new Dictionary<string, string> { ["type"] = "poll_deadline_changed", ["pollType"] = poll.Type, ["groupId"] = groupId.ToString(), ["pollId"] = poll.Id.ToString() },
                 ct);
         }
-        catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar mudança de prazo da votação {PollId}.", poll.Id); }
+        catch { /* notificação não crítica */ }
     }
 
     // ── Mapeamento ────────────────────────────────────────────────────────────
