@@ -10,6 +10,9 @@ namespace BratnavaFC.Domain.Dtos
 
         public int? TeamAGoals { get; init; }
         public int? TeamBGoals { get; init; }
+        public int QuickTeamAGoals { get; init; }
+        public int QuickTeamBGoals { get; init; }
+        public List<BratnavaFC.Domain.Entities.MatchEntity.QuickGoalRecord> QuickGoals { get; init; } = new();
 
         public List<MatchMvpDto> ComputedMvps { get; init; } = new();
 

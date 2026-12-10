@@ -249,6 +249,7 @@ public sealed class MatchService : IMatchService
             TeamBGoals = match.TeamBGoals,
             QuickTeamAGoals = match.QuickTeamAGoals,
             QuickTeamBGoals = match.QuickTeamBGoals,
+            QuickGoals = match.GetQuickGoals(),
 
             TeamAColor = match.TeamAColorNameSnapshot is null && match.TeamAColor is null
                 ? null
@@ -1237,7 +1238,7 @@ public sealed class MatchService : IMatchService
         return Result.Ok("Gol adicionado com sucesso.");
     }
 
-    public async Task<Result> ChangeQuickGoalAsync(Guid groupId, Guid matchId, int team, AddGoalRequestDto? dto, CancellationToken ct)
+    public async Task<Result> ChangeQuickGoalAsync(Guid groupId, Guid matchId, int team, AddGoalRequestDto? dto, CancellationToken ct, Guid? quickGoalId = null)
     {
         if (team is not (1 or 2)) return Result.Fail("Time inválido.");
         var match = await _context.Matches.Include(m => m.Players).Include(m => m.Goals)
@@ -1245,6 +1246,8 @@ public sealed class MatchService : IMatchService
         if (match is null) return Result.Fail("Partida não encontrada.", ResultStatus.NotFound);
         if ((team == 1 ? match.QuickTeamAGoals : match.QuickTeamBGoals) <= 0)
             return Result.Fail("Não há gol sem autor para este time.");
+        var quickGoal = quickGoalId.HasValue ? match.GetQuickGoals().FirstOrDefault(g => g.Id == quickGoalId && g.Team == team) : null;
+        if (quickGoalId.HasValue && quickGoal is null) return Result.Fail("Gol sem autor não encontrado.", ResultStatus.NotFound);
         if (dto is not null)
         {
             var scorer = match.Players.FirstOrDefault(p => p.PlayerId == dto.ScorerPlayerId);
@@ -1252,9 +1255,9 @@ public sealed class MatchService : IMatchService
                 return Result.Fail("O autor não pertence ao time do gol.");
             var assist = dto.AssistPlayerId is null ? null : match.Players.FirstOrDefault(p => p.PlayerId == dto.AssistPlayerId);
             if (dto.AssistPlayerId.HasValue && assist is null) return Result.Fail("Assistente não encontrado na partida.");
-            match.AddGoalByMatchPlayer(scorer.Id, assist?.Id, MatchTimeParser.ParseToSeconds(dto.Time), dto.IsOwnGoal);
+            match.AddGoalByMatchPlayer(scorer.Id, assist?.Id, MatchTimeParser.ParseToSeconds(dto.Time ?? quickGoal?.Time), dto.IsOwnGoal);
         }
-        match.RemoveQuickGoal(team);
+        match.RemoveQuickGoal(team, quickGoalId);
         await _context.SaveChangesAsync(ct);
         return Result.Ok(dto is null ? "Gol removido." : "Autor do gol atualizado.");
     }
@@ -1939,6 +1942,9 @@ public sealed class MatchService : IMatchService
                 Status = (short)m.Status,
                 m.TeamAGoals,
                 m.TeamBGoals,
+                m.QuickTeamAGoals,
+                m.QuickTeamBGoals,
+                m.QuickGoalsData,
 
                 Players = m.Players.Select(p => new
                 {
@@ -2135,6 +2141,9 @@ public sealed class MatchService : IMatchService
             Status = baseData.Status,
             TeamAGoals = baseData.TeamAGoals,
             TeamBGoals = baseData.TeamBGoals,
+            QuickTeamAGoals = baseData.QuickTeamAGoals,
+            QuickTeamBGoals = baseData.QuickTeamBGoals,
+            QuickGoals = System.Text.Json.JsonSerializer.Deserialize<List<MatchEntity.QuickGoalRecord>>(baseData.QuickGoalsData) ?? [],
             ComputedMvps = computedMvps,
             VoteCounts = voteCounts,
             Votes = individualVotes,
@@ -2555,6 +2564,7 @@ public sealed class MatchService : IMatchService
             TeamBGoals = match.TeamBGoals,
             QuickTeamAGoals = match.QuickTeamAGoals,
             QuickTeamBGoals = match.QuickTeamBGoals,
+            QuickGoals = match.GetQuickGoals(),
 
             TeamAColor = match.TeamAColorNameSnapshot is null && match.TeamAColor is null
                 ? null

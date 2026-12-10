@@ -13,6 +13,7 @@ public class MatchEntityConfiguration : IEntityTypeConfiguration<MatchEntity>
 
         builder.Property(x => x.GroupId).IsRequired();
         builder.Property(x => x.PlaceName).IsRequired();
+        builder.Property(x => x.QuickGoalsData).IsRequired().HasDefaultValue("[]");
         builder.Property(x => x.PlaceAddress).HasMaxLength(500);
 
         builder.HasOne(x => x.Group)

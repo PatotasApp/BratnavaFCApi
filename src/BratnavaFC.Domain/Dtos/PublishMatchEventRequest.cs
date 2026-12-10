@@ -8,5 +8,6 @@ public record PublishMatchEventRequest(
     MatchEventType Type,
     int SecondsBeforeStart = 15,
     int DurationSeconds = 15,
-    DateTimeOffset? EventTime = null
+    DateTimeOffset? EventTime = null,
+    string? GoalTime = null
 );

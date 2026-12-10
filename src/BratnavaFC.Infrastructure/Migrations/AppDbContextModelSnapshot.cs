@@ -1679,6 +1679,12 @@ namespace BratnavaFC.Infrastructure.Migrations
                     b.Property<DateTime>("PlayedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("QuickGoalsData")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("[]");
+
                     b.Property<int>("QuickTeamAGoals")
                         .HasColumnType("integer");
 

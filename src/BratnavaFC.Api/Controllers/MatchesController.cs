@@ -894,19 +894,21 @@ public class MatchesController : GroupAuthorizedController
     }
 
     [HttpPut("group/{groupId:guid}/{matchId:guid}/quick-goals/{team:int}")]
-    public async Task<IActionResult> IdentifyQuickGoal(Guid groupId, Guid matchId, int team, [FromBody] AddGoalRequestDto dto, CancellationToken ct)
+    [HttpPut("group/{groupId:guid}/{matchId:guid}/quick-goals/{team:int}/{quickGoalId:guid}")]
+    public async Task<IActionResult> IdentifyQuickGoal(Guid groupId, Guid matchId, int team, [FromBody] AddGoalRequestDto dto, CancellationToken ct, Guid? quickGoalId = null)
     {
         if (!await CanManageGoalsAsync(groupId, matchId, ct)) return Forbid();
-        var result = await _service.ChangeQuickGoalAsync(groupId, matchId, team, dto, ct);
+        var result = await _service.ChangeQuickGoalAsync(groupId, matchId, team, dto, ct, quickGoalId);
         await NotifyMatchChangedIfSuccess(result, groupId, matchId, "match.goal.changed", ct);
         return ToResponse(result);
     }
 
     [HttpDelete("group/{groupId:guid}/{matchId:guid}/quick-goals/{team:int}")]
-    public async Task<IActionResult> DeleteQuickGoal(Guid groupId, Guid matchId, int team, CancellationToken ct)
+    [HttpDelete("group/{groupId:guid}/{matchId:guid}/quick-goals/{team:int}/{quickGoalId:guid}")]
+    public async Task<IActionResult> DeleteQuickGoal(Guid groupId, Guid matchId, int team, CancellationToken ct, Guid? quickGoalId = null)
     {
         if (!await CanManageGoalsAsync(groupId, matchId, ct)) return Forbid();
-        var result = await _service.ChangeQuickGoalAsync(groupId, matchId, team, null, ct);
+        var result = await _service.ChangeQuickGoalAsync(groupId, matchId, team, null, ct, quickGoalId);
         await NotifyMatchChangedIfSuccess(result, groupId, matchId, "match.goal.removed", ct);
         return ToResponse(result);
     }
@@ -1161,7 +1163,7 @@ public class MatchesController : GroupAuthorizedController
                     .FirstOrDefaultAsync(m => m.Id == matchId && m.GroupId == groupId, ct);
                 if (match is null) return NotFound(new { error = "Partida não encontrada." });
 
-                match.IncrementReplayGoal(dto.Type);
+                match.IncrementReplayGoal(dto.Type, dto.GoalTime);
                 await _db.SaveChangesAsync(ct);
             }
             await _realtime.MatchChangedAsync(groupId, matchId, "match.replay-event.published", ct);

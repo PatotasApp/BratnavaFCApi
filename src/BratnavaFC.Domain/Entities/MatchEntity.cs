@@ -1,5 +1,6 @@
 ﻿using BratnavaFC.Domain.Enums;
 
+using System.Text.Json;
 namespace BratnavaFC.Domain.Entities;
 public class MatchEntity : BaseEntity
 {
@@ -31,6 +32,10 @@ public class MatchEntity : BaseEntity
     /// </summary>
     public int QuickTeamAGoals { get; private set; }
     public int QuickTeamBGoals { get; private set; }
+    public string QuickGoalsData { get; private set; } = "[]";
+    public sealed record QuickGoalRecord(Guid Id, int Team, string? Time);
+    public List<QuickGoalRecord> GetQuickGoals() =>
+        JsonSerializer.Deserialize<List<QuickGoalRecord>>(QuickGoalsData) ?? [];
     public string PlaceName { get; private set; } = string.Empty;
     public string? PlaceAddress { get; private set; }
     public double? PlaceLatitude { get; private set; }
@@ -299,7 +304,7 @@ public class MatchEntity : BaseEntity
         TeamBGoals = Math.Max(0, teamBGoals);
     }
 
-    public void IncrementReplayGoal(Domain.Enums.MatchEventType type)
+    public void IncrementReplayGoal(Domain.Enums.MatchEventType type, string? time = null)
     {
         if (Status != MatchStatus.Started)
             throw new InvalidOperationException("So e possivel incrementar placar por replay quando a partida esta em Started.");
@@ -307,6 +312,7 @@ public class MatchEntity : BaseEntity
         if (type == Domain.Enums.MatchEventType.GolTimeA)
         {
             QuickTeamAGoals++;
+            AddQuickGoalRecord(1, time);
             RecalculateScoreFromGoals();
             return;
         }
@@ -314,14 +320,28 @@ public class MatchEntity : BaseEntity
         if (type == Domain.Enums.MatchEventType.GolTimeB)
         {
             QuickTeamBGoals++;
+            AddQuickGoalRecord(2, time);
             RecalculateScoreFromGoals();
         }
     }
 
-    public void RemoveQuickGoal(int team)
+    private void AddQuickGoalRecord(int team, string? time)
+    {
+        var goals = GetQuickGoals();
+        goals.Add(new QuickGoalRecord(Guid.NewGuid(), team, time));
+        QuickGoalsData = JsonSerializer.Serialize(goals);
+    }
+
+    public void RemoveQuickGoal(int team, Guid? goalId = null)
     {
         if (Status != MatchStatus.Started && Status != MatchStatus.PostGame)
             throw new InvalidOperationException("So e possivel alterar gols durante ou apos a partida.");
+        var records = GetQuickGoals();
+        var record = goalId.HasValue ? records.FirstOrDefault(g => g.Id == goalId && g.Team == team) : null;
+        if (goalId.HasValue && record is null) throw new InvalidOperationException("Gol sem autor nao encontrado.");
+        var count = team == 1 ? QuickTeamAGoals : team == 2 ? QuickTeamBGoals : 0;
+        record ??= count > records.Count(g => g.Team == team) ? null : records.FirstOrDefault(g => g.Team == team);
+        if (record is not null) { records.Remove(record); QuickGoalsData = JsonSerializer.Serialize(records); }
         if (team == 1 && QuickTeamAGoals > 0) QuickTeamAGoals--;
         else if (team == 2 && QuickTeamBGoals > 0) QuickTeamBGoals--;
         else throw new InvalidOperationException("Nao ha gol sem autor para este time.");

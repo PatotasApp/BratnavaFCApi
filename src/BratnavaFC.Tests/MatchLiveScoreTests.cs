@@ -7,6 +7,19 @@ namespace BratnavaFC.Tests;
 public sealed class MatchLiveScoreTests
 {
     [Fact]
+    public void QuickGoals_KeepIndividualTimesWhenOneIsRemoved()
+    {
+        var (match, _, _) = StartedMatch();
+        match.IncrementReplayGoal(MatchEventType.GolTimeA, "16:30");
+        match.IncrementReplayGoal(MatchEventType.GolTimeA, "16:35");
+        var first = match.GetQuickGoals()[0];
+        var second = match.GetQuickGoals()[1];
+        match.RemoveQuickGoal(1, first.Id);
+        Assert.Equal("16:35", Assert.Single(match.GetQuickGoals()).Time);
+        Assert.Equal(second.Id, Assert.Single(match.GetQuickGoals()).Id);
+        Assert.Equal(1, match.TeamAGoals);
+    }
+    [Fact]
     public void QuickAndDetailedGoals_AreCombinedWithoutLosingEitherKind()
     {
         var (match, teamA, teamB) = StartedMatch();

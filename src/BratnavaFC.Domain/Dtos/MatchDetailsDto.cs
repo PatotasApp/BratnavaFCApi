@@ -18,6 +18,7 @@ public sealed class MatchDetailsDto
     public int? TeamBGoals { get; set; }
     public int QuickTeamAGoals { get; set; }
     public int QuickTeamBGoals { get; set; }
+    public List<BratnavaFC.Domain.Entities.MatchEntity.QuickGoalRecord> QuickGoals { get; set; } = [];
 
     public TeamColorDto? TeamAColor { get; set; }
     public TeamColorDto? TeamBColor { get; set; }
