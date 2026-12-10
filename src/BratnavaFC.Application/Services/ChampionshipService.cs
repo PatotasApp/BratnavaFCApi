@@ -13,8 +13,6 @@ using BratnavaFC.Infrastructure.Cloudflare;
 using BratnavaFC.Infrastructure.Data;
 using BratnavaFC.Infrastructure.Redis;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BratnavaFC.Application.Services;
 
@@ -33,8 +31,6 @@ public sealed class ChampionshipService : IChampionshipService
     private readonly IMatchEventPublisher? _eventPublisher;
     private readonly ChampionshipTeamDrawService _teamDraw;
     private readonly IReplayUrlService? _replayUrls;
-    private readonly IPushService? _push;
-    private readonly ILogger<ChampionshipService> _logger;
 
     public ChampionshipService(
         AppDbContext db,
@@ -42,9 +38,7 @@ public sealed class ChampionshipService : IChampionshipService
         IConquistaProjectionService? projection = null,
         IMatchEventPublisher? eventPublisher = null,
         ChampionshipTeamDrawService? teamDraw = null,
-        IReplayUrlService? replayUrls = null,
-        IPushService? push = null,
-        ILogger<ChampionshipService>? logger = null)
+        IReplayUrlService? replayUrls = null)
     {
         ArgumentNullException.ThrowIfNull(multiTeamGeneration);
         _teamDraw = teamDraw ?? new ChampionshipTeamDrawService(multiTeamGeneration.StatsService);
@@ -52,8 +46,6 @@ public sealed class ChampionshipService : IChampionshipService
         _db = db;
         _projection = projection;
         _eventPublisher = eventPublisher;
-        _push = push;
-        _logger = logger ?? NullLogger<ChampionshipService>.Instance;
     }
 
     private ChampionshipBetService Bets => new(_db);
@@ -199,25 +191,15 @@ public sealed class ChampionshipService : IChampionshipService
             return Result<ChampionshipCreatedDto>.Ok(new ChampionshipCreatedDto(championship.Id), status: ResultStatus.Created);
         });
 
-    public async Task<Result> UpdateAsync(Guid groupId, Guid championshipId, UpdateChampionshipDto dto, CancellationToken ct)
-    {
-        var shouldNotify = false;
-        var result = await Mutate(groupId, championshipId, ct, c =>
+    public Task<Result> UpdateAsync(Guid groupId, Guid championshipId, UpdateChampionshipDto dto, CancellationToken ct) =>
+        Mutate(groupId, championshipId, ct, c =>
         {
-            shouldNotify = c.Status != ChampionshipStatus.Created &&
-                (c.Name != (dto.Name ?? "").Trim() || c.PlayedAt != dto.PlayedAt || c.PlaceName != (dto.PlaceName ?? "").Trim());
             c.UpdateDetails(dto.Name, dto.PlayedAt, dto.PlaceName, dto.Rules);
             return Task.CompletedTask;
         });
-        if (result.Success && shouldNotify)
-            await NotifyChampionshipAsync(groupId, championshipId, "Campeonato atualizado",
-                "Os dados do campeonato foram alterados. Confira a data, o local e os detalhes.", "championship_updated", ct);
-        return result;
-    }
 
-    public async Task<Result> CancelAsync(Guid groupId, Guid championshipId, CancellationToken ct)
-    {
-        var result = await Mutate(groupId, championshipId, ct, async c =>
+    public Task<Result> CancelAsync(Guid groupId, Guid championshipId, CancellationToken ct) =>
+        Mutate(groupId, championshipId, ct, async c =>
         {
             var games = await LoadGamesAsync(championshipId, tracking: true, ct);
             if (games.Any(g => g.Status == MatchStatus.Finalized))
@@ -227,47 +209,17 @@ public sealed class ChampionshipService : IChampionshipService
             c.Cancel();
             await Bets.DiscardOpenBetsAsync(championshipId, ct);
         });
-        if (result.Success)
-            await NotifyChampionshipAsync(groupId, championshipId, "Campeonato cancelado",
-                "O campeonato foi cancelado pela administração da patota.", "championship_cancelled", ct);
-        return result;
-    }
 
     // ── Presença ─────────────────────────────────────────────────────────────
 
-    public async Task<Result> OpenAcceptationAsync(Guid groupId, Guid championshipId, CancellationToken ct)
-    {
-        var result = await Mutate(groupId, championshipId, ct, async c =>
+    public Task<Result> OpenAcceptationAsync(Guid groupId, Guid championshipId, CancellationToken ct) =>
+        Mutate(groupId, championshipId, ct, async c =>
         {
             var players = await _db.Players
                 .Where(p => p.GroupId == groupId && p.Status == Status.Active && !p.IsGuest)
                 .ToListAsync(ct);
             c.OpenAcceptation(players);
         });
-        if (result.Success)
-            await NotifyChampionshipAsync(groupId, championshipId, "Convite para campeonato",
-                "A presença para o campeonato está aberta. Confirme se você vai participar.", "championship_invite", ct);
-        return result;
-    }
-
-    private async Task NotifyChampionshipAsync(Guid groupId, Guid championshipId, string title, string body, string type, CancellationToken ct, bool onlyConfirmed = false)
-    {
-        if (_push is null) return;
-        try
-        {
-            var championshipName = await _db.Championships.AsNoTracking()
-                .Where(c => c.Id == championshipId && c.GroupId == groupId).Select(c => c.Name).FirstOrDefaultAsync(ct);
-            var recipients = await _db.ChampionshipPlayers.AsNoTracking()
-                .Where(p => p.ChampionshipId == championshipId && p.Player!.UserId != null
-                    && (onlyConfirmed ? p.InviteResponse == InviteResponse.Accepted : p.InviteResponse != InviteResponse.Rejected))
-                .Select(p => p.Player!.UserId!.Value).Distinct().ToListAsync(ct);
-            if (recipients.Count > 0)
-                await _push.SendToUsersAsync(recipients, title,
-                    string.IsNullOrWhiteSpace(championshipName) ? body : $"\"{championshipName}\": {body}",
-                    new Dictionary<string, string> { ["type"] = type, ["groupId"] = groupId.ToString(), ["championshipId"] = championshipId.ToString() }, ct, groupId);
-        }
-        catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar evento {Type} do campeonato {ChampionshipId}.", type, championshipId); }
-    }
 
     public Task<Result> RespondMyInviteAsync(Guid groupId, Guid championshipId, Guid userId, bool accept, CancellationToken ct) =>
         Mutate(groupId, championshipId, ct, c =>
@@ -285,10 +237,8 @@ public sealed class ChampionshipService : IChampionshipService
             return Task.CompletedTask;
         });
 
-    public async Task<Result> AddGuestAsync(Guid groupId, Guid championshipId, AddChampionshipGuestDto dto, CancellationToken ct)
-    {
-        Guid? invitedUserId = null;
-        var result = await Mutate(groupId, championshipId, ct, async c =>
+    public Task<Result> AddGuestAsync(Guid groupId, Guid championshipId, AddChampionshipGuestDto dto, CancellationToken ct) =>
+        Mutate(groupId, championshipId, ct, async c =>
         {
             PlayerEntity player;
             if (dto.PlayerId is { } playerId)
@@ -309,22 +259,8 @@ public sealed class ChampionshipService : IChampionshipService
                     player.SetGuestStarRating(dto.GuestStarRating.Value);
                 _db.Players.Add(player);
             }
-            var alreadyConfirmed = c.Players.Any(p => p.PlayerId == player.Id && p.InviteResponse == InviteResponse.Accepted);
             c.AddConfirmedPlayer(player);
-            if (!alreadyConfirmed) invitedUserId = player.UserId;
         });
-        if (result.Success && invitedUserId.HasValue && _push is not null)
-        {
-            try
-            {
-                await _push.SendToUserAsync(invitedUserId.Value, "Você foi incluído no campeonato",
-                    "Sua presença no campeonato foi confirmada. Confira os detalhes no aplicativo.",
-                    new Dictionary<string, string> { ["type"] = "championship_invite", ["groupId"] = groupId.ToString(), ["championshipId"] = championshipId.ToString() }, ct, groupId);
-            }
-            catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar jogador incluído no campeonato {ChampionshipId}.", championshipId); }
-        }
-        return result;
-    }
 
     // ── Times ────────────────────────────────────────────────────────────────
 
@@ -520,9 +456,8 @@ public sealed class ChampionshipService : IChampionshipService
             ColorShortageWarning(dto.TeamCount, colors.Count(c => c is not null)));
     }
 
-    public async Task<Result> DefineTeamsAsync(Guid groupId, Guid championshipId, DefineTeamsDto dto, CancellationToken ct)
-    {
-        var result = await Mutate(groupId, championshipId, ct, async c =>
+    public Task<Result> DefineTeamsAsync(Guid groupId, Guid championshipId, DefineTeamsDto dto, CancellationToken ct) =>
+        Mutate(groupId, championshipId, ct, async c =>
         {
             await EnsureActiveGroupColorsAsync(groupId, dto.Teams.Select(t => t.ColorId), ct);
 
@@ -533,11 +468,6 @@ public sealed class ChampionshipService : IChampionshipService
             // Times novos: as apostas abertas apontavam para os times antigos.
             await Bets.DiscardOpenBetsAsync(championshipId, ct);
         });
-        if (result.Success)
-            await NotifyChampionshipAsync(groupId, championshipId, "Times do campeonato definidos",
-                "Os times do campeonato foram definidos. Confira sua escalação.", "championship_teams", ct, onlyConfirmed: true);
-        return result;
-    }
 
     public Task<Result> MovePlayerAsync(Guid groupId, Guid championshipId, Guid playerId, Guid? teamId, CancellationToken ct) =>
         Mutate(groupId, championshipId, ct, c =>
@@ -608,18 +538,12 @@ public sealed class ChampionshipService : IChampionshipService
 
     // ── Jogos ────────────────────────────────────────────────────────────────
 
-    public async Task<Result> StartAsync(Guid groupId, Guid championshipId, CancellationToken ct)
-    {
-        var result = await Mutate(groupId, championshipId, ct, c =>
+    public Task<Result> StartAsync(Guid groupId, Guid championshipId, CancellationToken ct) =>
+        Mutate(groupId, championshipId, ct, c =>
         {
             c.Start(DateTime.UtcNow);
             return Task.CompletedTask;
         });
-        if (result.Success)
-            await NotifyChampionshipAsync(groupId, championshipId, "Campeonato iniciado",
-                "O campeonato começou. Acompanhe os jogos e a classificação.", "championship_started", ct, onlyConfirmed: true);
-        return result;
-    }
 
     public async Task<Result<ChampionshipGameCreatedDto>> CreateGameAsync(
         Guid groupId, Guid championshipId, CreateChampionshipGameDto dto, CancellationToken ct)
@@ -756,9 +680,8 @@ public sealed class ChampionshipService : IChampionshipService
             ChampionshipEntity.EndGame(game, tied ? dto.ExternalWinnerTeamId : null);
         });
 
-    public async Task<Result> FinishAsync(Guid groupId, Guid championshipId, CancellationToken ct)
-    {
-        var result = await Mutate(groupId, championshipId, ct, async c =>
+    public Task<Result> FinishAsync(Guid groupId, Guid championshipId, CancellationToken ct) =>
+        Mutate(groupId, championshipId, ct, async c =>
         {
             var games = await LoadGamesAsync(championshipId, tracking: false, ct);
             if (games.Any(g => g.Status == MatchStatus.Started))
@@ -768,11 +691,6 @@ public sealed class ChampionshipService : IChampionshipService
 
             c.Finish();
         });
-        if (result.Success)
-            await NotifyChampionshipAsync(groupId, championshipId, "Jogos do campeonato encerrados",
-                "Os jogos terminaram. Confira a classificação e a votação.", "championship_finished", ct, onlyConfirmed: true);
-        return result;
-    }
 
     // ── Encerramento ─────────────────────────────────────────────────────────
 

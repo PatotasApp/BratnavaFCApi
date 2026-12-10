@@ -425,7 +425,7 @@ public class PlayerService : IPlayerService
         await NotifyAdminsPlayerRemovedAsync(groupId, playerName, cancellationToken);
 
         if (removedUserId.HasValue)
-            await NotifyRemovedPlayerAsync(removedUserId.Value, groupId, cancellationToken);
+            _ = NotifyRemovedPlayerAsync(removedUserId.Value, groupId, cancellationToken);
 
         return Result.Ok("Jogador removido da patota.");
     }
@@ -459,7 +459,7 @@ public class PlayerService : IPlayerService
                 data:  new Dictionary<string, string> { ["type"] = "player_removed_self", ["groupId"] = groupId.ToString() },
                 groupId: groupId);
         }
-        catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar jogador removido {UserId} do grupo {GroupId}.", userId, groupId); }
+        catch { /* notificação não crítica */ }
     }
 
     // ── Toggle goleiro/linha ──────────────────────────────────────────────────

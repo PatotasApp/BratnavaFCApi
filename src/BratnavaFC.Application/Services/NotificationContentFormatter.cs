@@ -5,9 +5,6 @@ public static class NotificationContentFormatter
     private static readonly TimeZoneInfo BrazilTimeZone = ResolveBrazilTimeZone();
 
     public static string MatchInviteBody(DateTime playedAt, string? placeName)
-        => $"{MatchDetails(playedAt, placeName)}. Confirme sua presença.";
-
-    public static string MatchDetails(DateTime playedAt, string? placeName)
     {
         var utc = playedAt.Kind switch
         {
@@ -20,7 +17,7 @@ public static class NotificationContentFormatter
             ? string.Empty
             : $" · {placeName.Trim()}";
 
-        return $"{local:dd/MM/yyyy 'às' HH:mm}{location}";
+        return $"{local:dd/MM/yyyy 'às' HH:mm}{location}. Confirme sua presença.";
     }
 
     public static string PollInviteBody(string title, bool isEvent)

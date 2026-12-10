@@ -16,8 +16,6 @@ public sealed class MatchDetailsDto
 
     public int? TeamAGoals { get; set; }
     public int? TeamBGoals { get; set; }
-    public int QuickTeamAGoals { get; set; }
-    public int QuickTeamBGoals { get; set; }
 
     public TeamColorDto? TeamAColor { get; set; }
     public TeamColorDto? TeamBColor { get; set; }

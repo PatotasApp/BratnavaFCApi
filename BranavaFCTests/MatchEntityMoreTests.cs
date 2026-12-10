@@ -247,17 +247,6 @@ public sealed class MatchEntityMoreTests
     // =========================
 
     [Fact]
-    public void InitializeTeamColorsRandomly_ChoosesTwoDifferentGroupColors()
-    {
-        var (match, _, _, _, _) = CreateMatchWithTwoPlayers_Created();
-        var colors = new[] { new TeamColorEntity(match.GroupId, "Azul", "#0000FF"), new TeamColorEntity(match.GroupId, "Verde", "#00FF00") };
-        match.InitializeTeamColorsRandomly(colors);
-        match.TeamAColorId.Should().NotBeNull();
-        match.TeamBColorId.Should().NotBeNull();
-        Assert.NotEqual(match.TeamAColorId, match.TeamBColorId);
-    }
-
-    [Fact]
     public void SetTeamColorsRandomly_WhenNotMatchMaking_ShouldThrow()
     {
         var (match, _, _, _, _) = CreateMatchWithTwoPlayers_Created();

@@ -871,7 +871,7 @@ public class MatchesController : GroupAuthorizedController
         if (!await IsGroupAdminAsync(groupId, _db, cancellationToken)) return Forbid();
         try
         {
-            var result = await _service.SetPlayerRoleAsync(groupId, matchId, matchPlayerId, dto, cancellationToken, GetCurrentUserId());
+            var result = await _service.SetPlayerRoleAsync(groupId, matchId, matchPlayerId, dto, cancellationToken);
             if (!result.Success)
                 return result.Status == ResultStatus.NotFound ? NotFound(new { error = result.Error }) : BadRequest(new { error = result.Error });
             await _realtime.MatchChangedAsync(groupId, matchId, "match.player.role.changed", cancellationToken);
@@ -887,9 +887,6 @@ public class MatchesController : GroupAuthorizedController
         [FromBody] AddGoalRequestDto dto,
         CancellationToken ct)
     {
-        if (!await IsGroupMemberAsync(groupId, _db, ct)) return Forbid();
-        if (!await IsGroupAdminAsync(groupId, _db, ct) &&
-            !await _db.Matches.AnyAsync(m => m.GroupId == groupId && m.Id == matchId && m.Status == Domain.Enums.MatchStatus.Started, ct)) return Forbid();
         var result = await _service.AddGoalAsync(groupId, matchId, dto, ct);
         await NotifyMatchChangedIfSuccess(result, groupId, matchId, "match.goal.added", ct);
         return ToResponse(result);
@@ -1089,12 +1086,7 @@ public class MatchesController : GroupAuthorizedController
         [FromBody] PublishMatchEventRequest dto,
         CancellationToken ct)
     {
-        if (!await IsGroupAdminAsync(groupId, _db, ct))
-        {
-            if (dto.Type is not (Domain.Enums.MatchEventType.GolTimeA or Domain.Enums.MatchEventType.GolTimeB) ||
-                !await IsGroupMemberAsync(groupId, _db, ct) ||
-                !await _db.Matches.AnyAsync(m => m.Id == matchId && m.GroupId == groupId && m.Status == Domain.Enums.MatchStatus.Started, ct)) return Forbid();
-        }
+        if (!await IsGroupAdminAsync(groupId, _db, ct)) return Forbid();
         try
         {
             var queueId = await _eventPublisher.PublishAsync(groupId, matchId, dto.Type, dto.SecondsBeforeStart, dto.DurationSeconds, dto.EventTime, ct);
@@ -1120,9 +1112,7 @@ public class MatchesController : GroupAuthorizedController
     public async Task<IActionResult> PublishReplayOnly(Guid groupId, Guid matchId,
         [FromBody] PublishMatchEventRequest dto, CancellationToken ct)
     {
-        if (!await IsGroupAdminAsync(groupId, _db, ct) &&
-            (!await IsGroupMemberAsync(groupId, _db, ct) ||
-             !await _db.Matches.AnyAsync(m => m.Id == matchId && m.GroupId == groupId && m.Status == Domain.Enums.MatchStatus.Started, ct))) return Forbid();
+        if (!await IsGroupAdminAsync(groupId, _db, ct)) return Forbid();
         if (dto.Type is not (Domain.Enums.MatchEventType.GolTimeA or Domain.Enums.MatchEventType.GolTimeB))
             return BadRequest(new { error = "Selecione o time do gol." });
         if (!await _db.Matches.AnyAsync(m => m.Id == matchId && m.GroupId == groupId, ct))

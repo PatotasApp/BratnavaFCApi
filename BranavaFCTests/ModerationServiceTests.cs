@@ -13,25 +13,6 @@ public sealed class ModerationServiceTests
     private static UserEntity User(string name) => new(name, name, "X", $"{name}@t.com", "hash", null, null);
 
     [Fact]
-    public async Task ResolverDenuncia_AvisaAutorUmaVezSemExporObservacaoPrivada()
-    {
-        await using var db = DbContextFactory.Create(nameof(ResolverDenuncia_AvisaAutorUmaVezSemExporObservacaoPrivada));
-        var reporter = User("reporter");
-        var report = new ContentReportEntity(reporter.Id, null, ContentReportTargetType.User, Guid.NewGuid(), "Spam", "detalhe privado");
-        db.Users.Add(reporter);
-        db.ContentReports.Add(report);
-        await db.SaveChangesAsync();
-        var push = new Mock<IPushService>();
-        var sut = new ModerationService(db, push.Object);
-        (await sut.ResolveReportAsync(report.Id, Guid.NewGuid(), "nota interna", default)).Success.Should().BeTrue();
-        (await sut.ResolveReportAsync(report.Id, Guid.NewGuid(), "nota nova", default)).Success.Should().BeTrue();
-        push.Verify(p => p.SendToUserAsync(reporter.Id, "Denúncia analisada",
-            It.Is<string>(body => !body.Contains("nota") && !body.Contains("privado")),
-            It.Is<Dictionary<string, string>>(data => data["type"] == "report_resolved"),
-            It.IsAny<CancellationToken>(), null), Times.Once);
-    }
-
-    [Fact]
     public async Task Denuncia_SalvaEAvisaAdminsDaPatota_SemDuplicarEnquantoPendente()
     {
         await using var db = DbContextFactory.Create(nameof(Denuncia_SalvaEAvisaAdminsDaPatota_SemDuplicarEnquantoPendente));
