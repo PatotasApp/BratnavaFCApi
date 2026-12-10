@@ -12,4 +12,6 @@ public record GroupDto(Guid Id, string Name, DateTimeOffset? ScheduleMatchDate, 
     public string[] FinanceiroNames { get; init; } = Array.Empty<string>();
     public string? LogoUrl { get; init; }
     public DateTimeOffset? LogoUpdatedAt { get; init; }
+    /// <summary>Data de criação da patota. Só preenchida na listagem administrativa.</summary>
+    public DateTime? CreateDate { get; init; }
 }

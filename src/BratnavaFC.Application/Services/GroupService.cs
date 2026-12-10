@@ -388,19 +388,27 @@ public class GroupService : IGroupService
         return Result<List<GroupDto>>.Ok(list);
     }
 
-    public async Task<Result<PagedResultDto<GroupDto>>> GetAllGroupsAsync(int page, int pageSize, CancellationToken cancellationToken)
+    public async Task<Result<PagedResultDto<GroupDto>>> GetAllGroupsAsync(int page, int pageSize, CancellationToken cancellationToken, string? sort = null)
     {
         (page, pageSize) = Pagination.Normalize(page, pageSize);
 
         var query = _context.Groups.AsQueryable();
         var total = await query.CountAsync(cancellationToken);
 
-        var groups = await query
+        // "newest" / "oldest" ordenam por data de criação; qualquer outro valor mantém A–Z.
+        // O Id entra como desempate para a paginação não repetir nem pular itens.
+        var ordered = sort?.ToLowerInvariant() switch
+        {
+            "newest" => query.OrderByDescending(g => g.CreateDate).ThenBy(g => g.Id),
+            "oldest" => query.OrderBy(g => g.CreateDate).ThenBy(g => g.Id),
+            _        => query.OrderBy(g => g.Name).ThenBy(g => g.Id),
+        };
+
+        var groups = await ordered
             .Include(g => g.Players)
                 .ThenInclude(p => p.User)
             .Include(g => g.Admins)
             .Include(g => g.Financeiros)
-            .OrderBy(g => g.Name)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(cancellationToken);
@@ -421,7 +429,8 @@ public class GroupService : IGroupService
         )
         {
             LogoUrl = LogoUrl(g),
-            LogoUpdatedAt = g.LogoUpdatedAt
+            LogoUpdatedAt = g.LogoUpdatedAt,
+            CreateDate = g.CreateDate
         }).ToList();
 
         return Result<PagedResultDto<GroupDto>>.Ok(new PagedResultDto<GroupDto>

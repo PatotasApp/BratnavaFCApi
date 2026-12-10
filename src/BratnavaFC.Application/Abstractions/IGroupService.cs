@@ -28,7 +28,7 @@ public interface IGroupService
     Task DeleteSpreadsheetFilesAsync(IReadOnlyCollection<string>? storageKeys, CancellationToken cancellationToken);
     Task<Result<GroupDto>> GetByIdAsync(Guid groupId, CancellationToken cancellationToken);
     Task<Result<List<GroupDto>>> GetByAdminIdAsync(Guid adminId, CancellationToken cancellationToken);
-    Task<Result<PagedResultDto<GroupDto>>> GetAllGroupsAsync(int page, int pageSize, CancellationToken cancellationToken);
+    Task<Result<PagedResultDto<GroupDto>>> GetAllGroupsAsync(int page, int pageSize, CancellationToken cancellationToken, string? sort = null);
     Task<Result> InactivateAsync(Guid groupId, CancellationToken cancellationToken);
     Task<Result> ReactivateAsync(Guid groupId, CancellationToken cancellationToken);
     Task<Result<GroupLogoDto>> SetLogoAsync(Guid groupId, Stream image, CancellationToken cancellationToken);
