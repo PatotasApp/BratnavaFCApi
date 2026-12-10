@@ -895,6 +895,24 @@ public class MatchesController : GroupAuthorizedController
         return ToResponse(result);
     }
 
+    [HttpPut("group/{groupId:guid}/{matchId:guid}/quick-goals/{team:int}")]
+    public async Task<IActionResult> IdentifyQuickGoal(Guid groupId, Guid matchId, int team, [FromBody] AddGoalRequestDto dto, CancellationToken ct)
+    {
+        if (!await IsGroupAdminAsync(groupId, _db, ct)) return Forbid();
+        var result = await _service.ChangeQuickGoalAsync(groupId, matchId, team, dto, ct);
+        await NotifyMatchChangedIfSuccess(result, groupId, matchId, "match.goal.changed", ct);
+        return ToResponse(result);
+    }
+
+    [HttpDelete("group/{groupId:guid}/{matchId:guid}/quick-goals/{team:int}")]
+    public async Task<IActionResult> DeleteQuickGoal(Guid groupId, Guid matchId, int team, CancellationToken ct)
+    {
+        if (!await IsGroupAdminAsync(groupId, _db, ct)) return Forbid();
+        var result = await _service.ChangeQuickGoalAsync(groupId, matchId, team, null, ct);
+        await NotifyMatchChangedIfSuccess(result, groupId, matchId, "match.goal.removed", ct);
+        return ToResponse(result);
+    }
+
     [HttpPut("group/{groupId:guid}/{matchId:guid}/goals/{goalId:guid}")]
     public async Task<IActionResult> UpdateGoal(
         Guid groupId,

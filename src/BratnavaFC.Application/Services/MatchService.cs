@@ -1237,6 +1237,28 @@ public sealed class MatchService : IMatchService
         return Result.Ok("Gol adicionado com sucesso.");
     }
 
+    public async Task<Result> ChangeQuickGoalAsync(Guid groupId, Guid matchId, int team, AddGoalRequestDto? dto, CancellationToken ct)
+    {
+        if (team is not (1 or 2)) return Result.Fail("Time inválido.");
+        var match = await _context.Matches.Include(m => m.Players).Include(m => m.Goals)
+            .FirstOrDefaultAsync(m => m.Id == matchId && m.GroupId == groupId, ct);
+        if (match is null) return Result.Fail("Partida não encontrada.", ResultStatus.NotFound);
+        if ((team == 1 ? match.QuickTeamAGoals : match.QuickTeamBGoals) <= 0)
+            return Result.Fail("Não há gol sem autor para este time.");
+        if (dto is not null)
+        {
+            var scorer = match.Players.FirstOrDefault(p => p.PlayerId == dto.ScorerPlayerId);
+            if (scorer is null || scorer.Team != (dto.IsOwnGoal ? (team == 1 ? 2 : 1) : team))
+                return Result.Fail("O autor não pertence ao time do gol.");
+            var assist = dto.AssistPlayerId is null ? null : match.Players.FirstOrDefault(p => p.PlayerId == dto.AssistPlayerId);
+            if (dto.AssistPlayerId.HasValue && assist is null) return Result.Fail("Assistente não encontrado na partida.");
+            match.AddGoalByMatchPlayer(scorer.Id, assist?.Id, MatchTimeParser.ParseToSeconds(dto.Time), dto.IsOwnGoal);
+        }
+        match.RemoveQuickGoal(team);
+        await _context.SaveChangesAsync(ct);
+        return Result.Ok(dto is null ? "Gol removido." : "Autor do gol atualizado.");
+    }
+
     public async Task<Result> UpdateGoalAsync(Guid groupId, Guid matchId, Guid goalId, UpdateGoalRequestDto dto, CancellationToken ct)
     {
         var groupCheck = await EnsureGroupExistsAsync(groupId, ct);

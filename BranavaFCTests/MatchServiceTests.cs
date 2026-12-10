@@ -20,6 +20,29 @@ namespace BranavaFC.Tests;
 
 public sealed class MatchServiceTests
 {
+    [Fact]
+    public async Task QuickGoals_CanBeIdentifiedAndRemovedWithoutChangingOtherGoals()
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        var (match, players) = await SeedMatchAsync(db, group.Id, 2, MatchStatus.Started);
+        match.IncrementReplayGoal(MatchEventType.GolTimeA);
+        match.IncrementReplayGoal(MatchEventType.GolTimeB);
+        await db.SaveChangesAsync();
+        var playerA = match.Players.Single(p => p.Team == 1);
+        var sut = CreateSut(db, BuildRepoMock(db));
+        var result = await sut.ChangeQuickGoalAsync(group.Id, match.Id, 1,
+            new AddGoalRequestDto(playerA.PlayerId, null, null), CancellationToken.None);
+        result.Success.Should().BeTrue();
+        match.QuickTeamAGoals.Should().Be(0);
+        match.Goals.Should().ContainSingle();
+        match.TeamAGoals.Should().Be(1);
+        match.TeamBGoals.Should().Be(1);
+        (await sut.ChangeQuickGoalAsync(group.Id, match.Id, 2, null, CancellationToken.None)).Success.Should().BeTrue();
+        match.TeamAGoals.Should().Be(1);
+        match.TeamBGoals.Should().Be(0);
+        (await sut.ChangeQuickGoalAsync(group.Id, match.Id, 2, null, CancellationToken.None)).Success.Should().BeFalse();
+    }
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

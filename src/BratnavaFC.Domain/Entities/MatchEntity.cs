@@ -318,6 +318,16 @@ public class MatchEntity : BaseEntity
         }
     }
 
+    public void RemoveQuickGoal(int team)
+    {
+        if (Status != MatchStatus.Started && Status != MatchStatus.PostGame)
+            throw new InvalidOperationException("So e possivel alterar gols durante ou apos a partida.");
+        if (team == 1 && QuickTeamAGoals > 0) QuickTeamAGoals--;
+        else if (team == 2 && QuickTeamBGoals > 0) QuickTeamBGoals--;
+        else throw new InvalidOperationException("Nao ha gol sem autor para este time.");
+        RecalculateScoreFromGoals();
+    }
+
     public void SetTeamColors(Guid? teamAColorId, Guid? teamBColorId)
     {
         EnsureStatus(MatchStatus.MatchMaking, "So e possivel setar cores quando a partida esta em MatchMaking.");
