@@ -1189,6 +1189,23 @@ namespace BratnavaFC.Infrastructure.Migrations
                     b.ToTable("GroupInvites");
                 });
 
+            modelBuilder.Entity("BratnavaFC.Domain.Entities.GroupJoinRequestEntity", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<short?>("ApprovedAs").HasColumnType("smallint");
+                    b.Property<DateTime>("CreateDate").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("DecidedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("DecidedByUserId").HasColumnType("uuid");
+                    b.Property<Guid>("GroupId").HasColumnType("uuid");
+                    b.Property<short>("Status").IsConcurrencyToken().HasColumnType("smallint");
+                    b.Property<DateTime?>("UpdateDate").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("UserId").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("GroupId", "UserId").IsUnique().HasFilter("\"Status\" = 1");
+                    b.HasIndex("UserId", "Status");
+                    b.ToTable("GroupJoinRequests");
+                });
+
             modelBuilder.Entity("BratnavaFC.Domain.Entities.GroupSettingsEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3560,6 +3577,14 @@ namespace BratnavaFC.Infrastructure.Migrations
                     b.Navigation("GuestPlayer");
 
                     b.Navigation("TargetUser");
+                });
+
+            modelBuilder.Entity("BratnavaFC.Domain.Entities.GroupJoinRequestEntity", b =>
+                {
+                    b.HasOne("BratnavaFC.Domain.Entities.GroupEntity", null)
+                        .WithMany().HasForeignKey("GroupId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                    b.HasOne("BratnavaFC.Domain.Entities.UserEntity", null)
+                        .WithMany().HasForeignKey("UserId").OnDelete(DeleteBehavior.Cascade).IsRequired();
                 });
 
             modelBuilder.Entity("BratnavaFC.Domain.Entities.GroupSettingsEntity", b =>

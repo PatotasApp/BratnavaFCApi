@@ -24,6 +24,7 @@ public class AppDbContext : DbContext
     public DbSet<GroupSettingsEntity> GroupSettings => Set<GroupSettingsEntity>();
     public DbSet<GoalEntity> Goals => Set<GoalEntity>();
     public DbSet<GroupInviteEntity> GroupInvites => Set<GroupInviteEntity>();
+    public DbSet<GroupJoinRequestEntity> GroupJoinRequests => Set<GroupJoinRequestEntity>();
     public DbSet<MatchApplicationEntity> MatchApplications => Set<MatchApplicationEntity>();
     public DbSet<MatchOpeningEntity> MatchOpenings => Set<MatchOpeningEntity>();
     public DbSet<ParticipationActionHistoryEntity> ParticipationActionHistory => Set<ParticipationActionHistoryEntity>();
@@ -131,6 +132,7 @@ public class AppDbContext : DbContext
         modelBuilder.ApplyConfiguration(new GroupFinanceiroEntityConfiguration());
         modelBuilder.ApplyConfiguration(new GroupSettingsEntityConfiguration());
         modelBuilder.ApplyConfiguration(new GroupInviteEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new GroupJoinRequestEntityConfiguration());
         modelBuilder.ApplyConfiguration(new UserAbsenceEntityConfiguration());
         modelBuilder.ApplyConfiguration(new PushTokenEntityConfiguration());
 

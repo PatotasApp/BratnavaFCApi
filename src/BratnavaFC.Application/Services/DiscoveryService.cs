@@ -35,7 +35,7 @@ public sealed class DiscoveryService : IDiscoveryService
         // diretório: todas as patotas ativas aparecem, mas são apresentadas
         // como privadas e seus detalhes continuam protegidos.
         var groups = _db.Groups.AsNoTracking().Where(g => g.Status == Status.Active);
-        groups = groups.Where(g => g.Name.ToLower().Contains(term) || g.Code.ToLower().Contains(term));
+        groups = groups.Where(g => g.Name.ToLower().Contains(term) || (term.Length == 8 && g.Code.ToLower() == term));
         var total = await groups.CountAsync(ct);
         var rows = await groups.OrderBy(g => g.Name).Skip((page - 1) * pageSize).Take(pageSize)
             .Select(g => new { g.Id, g.Name, g.Code, g.LogoKey, g.ProfileCity, g.IsAcceptingPlayers,
@@ -45,7 +45,7 @@ public sealed class DiscoveryService : IDiscoveryService
         return Result<PagedResultDto<GroupSearchItemDto>>.Ok(new()
         {
             Page = page, PageSize = pageSize, Total = total,
-            Items = rows.Select(x => new GroupSearchItemDto(x.Id, x.Name, x.Code, Image(x.LogoKey),
+            Items = rows.Select(x => new GroupSearchItemDto(x.Id, x.Name, string.Empty, Image(x.LogoKey),
                 x.ProfileCity,
                 FeatureFlags.ExternalPlayerInteractionsEnabled && x.IsAcceptingPlayers,
                 x.Count, x.IsMember,
@@ -139,7 +139,7 @@ public sealed class DiscoveryService : IDiscoveryService
         }
         return Result<GroupProfileDto>.Ok(new()
         {
-            GroupId = group.Id, Name = group.Name, Code = group.Code, LogoUrl = Image(group.LogoKey),
+            GroupId = group.Id, Name = group.Name, Code = isAdmin ? group.Code : string.Empty, LogoUrl = Image(group.LogoKey),
             Description = group.ProfileDescription, City = group.ProfileCity,
             DefaultDayOfWeek = settings?.DefaultDayOfWeek, DefaultKickoffTime = settings?.DefaultKickoffTime,
             MemberCount = await _db.Players.CountAsync(p => p.GroupId == groupId && !p.IsGuest && p.Status == Status.Active, ct),
