@@ -171,9 +171,9 @@ public class FinancialTransactionCoverageTests
     }
 
     [Fact]
-    public async Task Sync_ExtraFullDiscountWithExistingTx_RemovesEntry()
+    public async Task Sync_ExtraFullDiscountWithExistingTx_PreservesReconciledEntry()
     {
-        await using var db = DbContextFactory.Create(nameof(Sync_ExtraFullDiscountWithExistingTx_RemovesEntry));
+        await using var db = DbContextFactory.Create(nameof(Sync_ExtraFullDiscountWithExistingTx_PreservesReconciledEntry));
         var seed    = await SeedGroupWithPlayerAsync(db);
         var charge  = new ExtraChargeEntity(seed.Group.Id, "C", null, 45m, null, Guid.NewGuid());
         var payment = new ExtraChargePaymentEntity(charge.Id, seed.Player.Id, seed.Group.Id, 45m);
@@ -182,7 +182,7 @@ public class FinancialTransactionCoverageTests
         db.ExtraCharges.Add(charge);
         db.ExtraChargePayments.Add(payment);
 
-        // Entrada obsoleta no caixa
+        // Entrada já conciliada no caixa
         db.GroupTransactions.Add(new GroupTransactionEntity(
             seed.Group.Id, 45m, "C – P", DateOnly.FromDateTime(DateTime.UtcNow),
             TransactionSourceType.ExtraCharge, payment.Id, "P"));
@@ -191,14 +191,19 @@ public class FinancialTransactionCoverageTests
         var result = await MakeSut(db).SyncPaidPaymentsAsync(seed.Group.Id);
 
         result.Success.Should().BeTrue();
-        result.Data!.Updated.Should().Be(1);
-        (await db.GroupTransactions.CountAsync()).Should().Be(0, "desconto total remove a entrada");
+        result.Data!.Created.Should().Be(0);
+        result.Data!.Updated.Should().Be(0);
+
+        // Uma isenção posterior não comprova devolução do dinheiro já recebido.
+        var tx = await db.GroupTransactions.SingleAsync();
+        tx.Amount.Should().Be(45m, "a sincronização preserva lançamentos já conciliados");
+        tx.SourceId.Should().Be(payment.Id);
     }
 
     [Fact]
-    public async Task Sync_ExtraStaleAmount_UpdatesEntry()
+    public async Task Sync_ExtraStaleAmount_PreservesReconciledEntry()
     {
-        await using var db = DbContextFactory.Create(nameof(Sync_ExtraStaleAmount_UpdatesEntry));
+        await using var db = DbContextFactory.Create(nameof(Sync_ExtraStaleAmount_PreservesReconciledEntry));
         var seed    = await SeedGroupWithPlayerAsync(db);
         var charge  = new ExtraChargeEntity(seed.Group.Id, "C", null, 50m, null, Guid.NewGuid());
         var payment = new ExtraChargePaymentEntity(charge.Id, seed.Player.Id, seed.Group.Id, 50m);
@@ -215,10 +220,11 @@ public class FinancialTransactionCoverageTests
         var result = await MakeSut(db).SyncPaidPaymentsAsync(seed.Group.Id);
 
         result.Success.Should().BeTrue();
-        result.Data!.Updated.Should().Be(1);
+        result.Data!.Created.Should().Be(0);
+        result.Data!.Updated.Should().Be(0);
 
         var tx = await db.GroupTransactions.SingleAsync();
-        tx.Amount.Should().Be(30m);
+        tx.Amount.Should().Be(50m, "a sincronização preserva lançamentos já conciliados");
         tx.SourceId.Should().Be(payment.Id);
     }
 
