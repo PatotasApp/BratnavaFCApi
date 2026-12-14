@@ -356,9 +356,10 @@ public sealed class CampeonatoFluxoTests : IClassFixture<CampeonatoPostgresFixtu
             }
         }
 
-        // Por perfil sem notas: avisa em vez de montar times pela metade.
-        (await sut.DrawTeamOptionsAsync(groupId, id, new ChampionshipDrawRequestDto(3, StrategyType.Profile), Ct))
-            .Error.Should().StartWith("Por perfil precisa das notas");
+        // Perfis incompletos usam estimativas neutras, sem impedir o sorteio.
+        var profile = Ok(await sut.DrawTeamOptionsAsync(groupId, id, new ChampionshipDrawRequestDto(3, StrategyType.Profile), Ct));
+        profile.Options.Should().NotBeEmpty();
+        profile.Options[0].Teams.SelectMany(t => t.PlayerIds).Should().HaveCount(9).And.OnlyHaveUniqueItems();
 
         // Goleiros fora do sorteio: ficam sem time para o admin encaixar.
         var withoutGk = Ok(await sut.DrawTeamOptionsAsync(groupId, id,

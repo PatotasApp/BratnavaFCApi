@@ -42,10 +42,12 @@ public interface IMatchService
     Task<Result<MatchDetailsDto>> GetDetailsAsync(Guid matchId, CancellationToken ct);
     Task<Result> AssignTeamsAsync(Guid groupId, Guid matchId, AssignTeamsDto dto, CancellationToken ct);
     Task<Result> SwapPlayersByPlayerIdAsync(Guid groupId, Guid matchId, Guid playerAId, Guid playerBId, CancellationToken ct);
-    Task<Result> SetPlayerRoleAsync(Guid groupId, Guid matchId, Guid matchPlayerId, SetPlayerRoleDto dto, CancellationToken ct);
+    Task<Result> SetPlayerRoleAsync(Guid groupId, Guid matchId, Guid matchPlayerId, SetPlayerRoleDto dto, CancellationToken ct, Guid? performedByUserId = null);
     Task<Result> SetNoShowAsync(Guid groupId, Guid matchId, Guid matchPlayerId, bool didNotPlay, CancellationToken ct);
     Task<Result> AddGoalAsync(Guid groupId, Guid matchId, AddGoalRequestDto dto, CancellationToken ct);
+      Task<Result> ChangeQuickGoalAsync(Guid groupId, Guid matchId, int team, AddGoalRequestDto? dto, CancellationToken ct, Guid? quickGoalId = null);
     Task<Result> UpdateGoalAsync(Guid groupId, Guid matchId, Guid goalId, UpdateGoalRequestDto dto, CancellationToken ct);
+    Task<Result> ClearGoalAuthorAsync(Guid groupId, Guid matchId, Guid goalId, CancellationToken ct);
     Task<Result> RemoveGoalAsync(Guid groupId, Guid matchId, Guid goalId, CancellationToken ct);
     Task<Result> AddGoalsBulkAsync(Guid groupId, Guid matchId, AddGoalsBulkRequestDto dto, CancellationToken ct);
     Task<Result<List<GoalDto>>> GetGoalsAsync(Guid groupId, Guid matchId, CancellationToken ct);
@@ -72,6 +74,7 @@ public interface IMatchService
 
     Task<Result> AddGuestToMatchAsync(Guid groupId, Guid matchId, AddGuestToMatchDto dto, CancellationToken ct);
     Task<Result> InviteLinkedGuestAsync(Guid groupId, Guid matchId, Guid playerId, Guid adminId, CancellationToken ct);
+    Task<Result> CancelLinkedGuestInviteAsync(Guid groupId, Guid matchId, Guid playerId, Guid adminId, CancellationToken ct);
 
     Task<Result<IReadOnlyList<PlayerRecentMatchDto>>> GetPlayerRecentMatchesAsync(
         Guid groupId,

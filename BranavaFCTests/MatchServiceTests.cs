@@ -21,6 +21,123 @@ namespace BranavaFC.Tests;
 public sealed class MatchServiceTests
 {
     [Fact]
+    public async Task QuickGoals_CanBeIdentifiedAndRemovedWithoutChangingOtherGoals()
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        var (match, players) = await SeedMatchAsync(db, group.Id, 2, MatchStatus.Started);
+        match.IncrementReplayGoal(MatchEventType.GolTimeA);
+        match.IncrementReplayGoal(MatchEventType.GolTimeB);
+        await db.SaveChangesAsync();
+        var playerA = match.Players.Single(p => p.Team == 1);
+        var sut = CreateSut(db, BuildRepoMock(db));
+        var result = await sut.ChangeQuickGoalAsync(group.Id, match.Id, 1,
+            new AddGoalRequestDto(playerA.PlayerId, null, null), CancellationToken.None);
+        result.Success.Should().BeTrue();
+        match.QuickTeamAGoals.Should().Be(0);
+        match.Goals.Should().ContainSingle();
+        match.TeamAGoals.Should().Be(1);
+        match.TeamBGoals.Should().Be(1);
+        (await sut.ChangeQuickGoalAsync(group.Id, match.Id, 2, null, CancellationToken.None)).Success.Should().BeTrue();
+        match.TeamAGoals.Should().Be(1);
+        match.TeamBGoals.Should().Be(0);
+        (await sut.ChangeQuickGoalAsync(group.Id, match.Id, 2, null, CancellationToken.None)).Success.Should().BeFalse();
+    }
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task CreateMatchSelectsTwoDistinctActiveColorsWhenAvailable(int count)
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        var colors = Enumerable.Range(0, count).Select(i => new TeamColorEntity(group.Id, $"Cor {i}", $"#{i:X6}")).ToList();
+        var inactive = new TeamColorEntity(group.Id, "Inativa", "#999999");
+        inactive.Inactivate();
+        var otherGroupColor = new TeamColorEntity(Guid.NewGuid(), "Outra patota", "#888888");
+        db.TeamColors.AddRange(colors);
+        db.TeamColors.AddRange(inactive, otherGroupColor);
+        await db.SaveChangesAsync();
+        var sut = CreateSut(db, BuildRepoMock(db));
+        var match = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(1), "Campo");
+
+        (await sut.Create(group.Id, match, CancellationToken.None)).Success.Should().BeTrue();
+        var saved = await db.Matches.AsNoTracking().SingleAsync(m => m.Id == match.Id);
+        if (count < 2)
+        {
+            saved.TeamAColorId.Should().BeNull();
+            saved.TeamBColorId.Should().BeNull();
+        }
+        else
+        {
+            var ids = colors.Select(c => c.Id).ToList();
+            saved.TeamAColorId.HasValue.Should().BeTrue();
+            saved.TeamBColorId.HasValue.Should().BeTrue();
+            ids.Should().Contain(saved.TeamAColorId!.Value);
+            ids.Should().Contain(saved.TeamBColorId!.Value);
+            saved.TeamAColorId.Value.Should().NotBe(saved.TeamBColorId.Value);
+        }
+    }
+    [Fact]
+    public async Task CancellingConfirmedGuestPromotesWaitingPlayer()
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        db.GroupSettings.Add(new GroupSettingsEntity(group.Id, 1, 2, null, null, null));
+        var guest = new PlayerEntity("Convidado", Guid.NewGuid(), group.Id, 0, false, true);
+        guest.SetGuestGroupAccess(true);
+        db.Players.Add(guest);
+        await db.SaveChangesAsync();
+        var (match, players) = await SeedMatchAsync(db, group.Id, 2, MatchStatus.Acceptation, acceptAllInvites: false);
+        var sut = CreateSut(db, BuildRepoMock(db));
+        (await sut.InviteLinkedGuestAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None)).Success.Should().BeTrue();
+        (await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId!.Value, CancellationToken.None)).Success.Should().BeTrue();
+        (await sut.AcceptInviteAsync(group.Id, match.Id, players[0].Id, CancellationToken.None)).Success.Should().BeTrue();
+        (await sut.AcceptInviteAsync(group.Id, match.Id, players[1].Id, CancellationToken.None)).Success.Should().BeTrue();
+        (await db.MatchPlayers.SingleAsync(p => p.MatchId == match.Id && p.PlayerId == players[1].Id)).InviteResponse.Should().Be(InviteResponse.Waiting);
+
+        (await sut.CancelLinkedGuestInviteAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None)).Success.Should().BeTrue();
+        (await db.MatchPlayers.SingleAsync(p => p.MatchId == match.Id && p.PlayerId == players[1].Id)).InviteResponse.Should().Be(InviteResponse.Accepted);
+    }
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task CancellingGuestInviteRevokesAccessAndPreservesRejection(int response)
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        var guest = new PlayerEntity("Convidado", Guid.NewGuid(), group.Id, 0, false, true);
+        guest.SetGuestGroupAccess(true);
+        db.Players.Add(guest);
+        await db.SaveChangesAsync();
+        var sut = CreateSut(db, BuildRepoMock(db));
+        var match = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(1), "Campo");
+        (await sut.Create(group.Id, match, CancellationToken.None)).Success.Should().BeTrue();
+        (await sut.InviteLinkedGuestAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None)).Success.Should().BeTrue();
+        if (response == 1)
+            (await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId!.Value, CancellationToken.None)).Success.Should().BeTrue();
+        if (response == 2)
+            (await sut.RejectInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId!.Value, CancellationToken.None)).Success.Should().BeTrue();
+
+        (await sut.CancelLinkedGuestInviteAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None)).Success.Should().BeTrue();
+        var participant = match.Players.Single(p => p.PlayerId == guest.Id);
+        participant.InviteResponse.Should().Be(response == 2 ? InviteResponse.Rejected : InviteResponse.None);
+        var summary = (await sut.GetAcceptationAsync(group.Id, match.Id, CancellationToken.None)).Data!;
+        var entries = summary.PendingPlayers.Concat(summary.RejectedPlayers).Concat(summary.AcceptedPlayers);
+        entries.Should().ContainSingle(p => p.PlayerId == guest.Id && !p.HasMatchInvite);
+        (await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId!.Value, CancellationToken.None)).Status.Should().Be(ResultStatus.Forbidden);
+        (await sut.RejectInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId.Value, CancellationToken.None)).Status.Should().Be(ResultStatus.Forbidden);
+        (await sut.AcceptInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, guest.UserId.Value)).Status.Should().Be(ResultStatus.Forbidden);
+        (await sut.RejectInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, guest.UserId.Value)).Status.Should().Be(ResultStatus.Forbidden);
+
+        (await sut.InviteLinkedGuestAsync(group.Id, match.Id, guest.Id, Guid.NewGuid(), CancellationToken.None)).Success.Should().BeTrue();
+        participant.InviteResponse.Should().Be(InviteResponse.None);
+        (await sut.AcceptInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, guest.UserId.Value)).Success.Should().BeTrue();
+        (await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, guest.Id, guest.UserId.Value, CancellationToken.None)).Success.Should().BeTrue();
+    }
+    [Fact]
     public async Task AdminCanAddExistingGuestWithoutAccountToMatch()
     {
         await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
@@ -73,6 +190,32 @@ public sealed class MatchServiceTests
         var otherResponse = await sut.AcceptInviteAsPlayerAsync(group.Id, otherMatch.Id, guest.Id, guest.UserId.Value, CancellationToken.None);
         otherResponse.Success.Should().BeFalse();
         otherResponse.Status.Should().Be(ResultStatus.Forbidden);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task AdminCanRespondForGuestWithOrWithoutAccount(bool hasAccount, bool accept)
+    {
+        await using var db = DbContextFactory.Create(Guid.NewGuid().ToString());
+        var group = await SeedGroupAsync(db);
+        var guest = new PlayerEntity("Convidado", hasAccount ? Guid.NewGuid() : null, group.Id, 0, false, true);
+        if (hasAccount) guest.SetGuestGroupAccess(true);
+        db.Players.Add(guest);
+        await db.SaveChangesAsync();
+        var sut = CreateSut(db, BuildRepoMock(db));
+        var match = new MatchEntity(group.Id, DateTime.UtcNow.AddDays(1), "Campo");
+        (await sut.Create(group.Id, match, CancellationToken.None)).Success.Should().BeTrue();
+
+        var result = accept
+            ? await sut.AcceptInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, Guid.NewGuid())
+            : await sut.RejectInviteAsync(group.Id, match.Id, guest.Id, CancellationToken.None, Guid.NewGuid());
+
+        result.Success.Should().BeTrue(result.Error);
+        match.Players.Should().ContainSingle(p => p.PlayerId == guest.Id &&
+            p.InviteResponse == (accept ? InviteResponse.Accepted : InviteResponse.Rejected));
     }
 
     private static Mock<IRepositoryBase<MatchEntity>> BuildRepoMock(AppDbContext db)
@@ -365,6 +508,50 @@ public sealed class MatchServiceTests
 
         var mp = reloaded.Players.First(x => x.PlayerId == p1.Id);
         mp.InviteResponse.Should().Be(InviteResponse.Accepted);
+    }
+
+    [Fact]
+    public async Task AcceptInviteAsync_ShouldWaitForAdminNotification()
+    {
+        await using var db = DbContextFactory.Create(nameof(AcceptInviteAsync_ShouldWaitForAdminNotification));
+        var repo = BuildRepoMock(db);
+        var group = await SeedGroupAsync(db);
+        var (match, players) = await SeedMatchAsync(db, group.Id, 2, MatchStatus.Acceptation, acceptAllInvites: false);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var push = new Mock<IPushService>();
+        push.Setup(p => p.SendToGroupAdminsAsync(group.Id, It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .Returns(() => { started.SetResult(); return release.Task; });
+        var sut = new MatchService(db, repo.Object, push.Object, Mock.Of<IReplayUrlService>(),
+            Mock.Of<IBetService>(), Mock.Of<INotificationScheduler>(), TestImageStorage.Create());
+
+        var pending = sut.AcceptInviteAsync(group.Id, match.Id, players[0].Id, CancellationToken.None);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        pending.IsCompleted.Should().BeFalse();
+        release.SetResult();
+        (await pending).Success.Should().BeTrue();
+        push.Verify(p => p.SendToGroupAdminsAsync(group.Id, It.IsAny<string>(), It.IsAny<string>(),
+            It.Is<Dictionary<string, string>>(d => d["type"] == "attendance_confirmed"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task AcceptInviteAsync_ShouldPreserveAttendanceWhenAdminNotificationFails()
+    {
+        await using var db = DbContextFactory.Create(nameof(AcceptInviteAsync_ShouldPreserveAttendanceWhenAdminNotificationFails));
+        var repo = BuildRepoMock(db);
+        var group = await SeedGroupAsync(db);
+        var (match, players) = await SeedMatchAsync(db, group.Id, 2, MatchStatus.Acceptation, acceptAllInvites: false);
+        var push = new Mock<IPushService>();
+        push.Setup(p => p.SendToGroupAdminsAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Falha de envio"));
+        var sut = new MatchService(db, repo.Object, push.Object, Mock.Of<IReplayUrlService>(),
+            Mock.Of<IBetService>(), Mock.Of<INotificationScheduler>(), TestImageStorage.Create());
+
+        (await sut.AcceptInviteAsync(group.Id, match.Id, players[0].Id, CancellationToken.None)).Success.Should().BeTrue();
+        (await db.MatchPlayers.SingleAsync(p => p.MatchId == match.Id && p.PlayerId == players[0].Id))
+            .InviteResponse.Should().Be(InviteResponse.Accepted);
     }
 
     [Fact]
@@ -791,6 +978,9 @@ public sealed class MatchServiceTests
 
         var reloaded = await db.Matches.AsNoTracking().FirstAsync(m => m.Id == match.Id);
         reloaded.Status.Should().Be(MatchStatus.Started);
+        reloaded.GameClockRunningSinceUtc.Should().Be(reloaded.ActualStartTime);
+        reloaded.GameClockRunningSinceUtc.Should().NotBeNull();
+        reloaded.GetGameClockElapsedSeconds(reloaded.ActualStartTime!.Value.AddSeconds(30)).Should().Be(30);
     }
 
     [Fact]
@@ -2241,5 +2431,116 @@ public sealed class MatchServiceTests
             .Select(x => x.Action)
             .ToListAsync();
         actions.Should().Contain(["accepted", "waiting", "rejected", "promoted"]);
+    }
+
+    [Fact]
+    public async Task AdminActions_ShouldExcludeActorButNotifyOtherAdminsAndWaitingPlayer()
+    {
+        await using var db = DbContextFactory.Create(nameof(AdminActions_ShouldExcludeActorButNotifyOtherAdminsAndWaitingPlayer));
+        var group = await SeedGroupAsync(db);
+        var actor = Guid.NewGuid();
+        var otherAdmin = Guid.NewGuid();
+        group.SetAdmins([actor, otherAdmin]);
+        db.GroupSettings.Add(new GroupSettingsEntity(group.Id, 1, 1, null, null, null));
+        await db.SaveChangesAsync();
+        var (match, players) = await SeedMatchAsync(db, group.Id, 2, MatchStatus.Acceptation, acceptAllInvites: false);
+        var push = new PushService(db, Mock.Of<Microsoft.Extensions.Logging.ILogger<PushService>>());
+        var sut = new MatchService(db, BuildRepoMock(db).Object, push, Mock.Of<IReplayUrlService>(),
+            Mock.Of<IBetService>(), Mock.Of<INotificationScheduler>(), TestImageStorage.Create());
+
+        (await sut.AcceptInviteAsync(group.Id, match.Id, players[0].Id, CancellationToken.None, actor)).Success.Should().BeTrue();
+        (await sut.AcceptInviteAsync(group.Id, match.Id, players[1].Id, CancellationToken.None, actor)).Success.Should().BeTrue();
+        (await sut.RejectInviteAsync(group.Id, match.Id, players[0].Id, CancellationToken.None, actor)).Success.Should().BeTrue();
+
+        var notifications = await db.UserNotifications.ToListAsync();
+        notifications.Should().NotContain(n => n.UserId == actor);
+        notifications.Where(n => n.UserId == otherAdmin).Select(n => n.Type).Should().BeEquivalentTo(
+            ["attendance_confirmed", "match_waiting_list", "attendance_rejected", "match_waiting_promoted"]);
+        notifications.Where(n => n.UserId == players[1].UserId).Select(n => n.Type).Should().BeEquivalentTo(
+            ["match_waiting_list", "match_waiting_promoted"]);
+    }
+
+    [Fact]
+    public async Task PlayerAction_ShouldContinueNotifyingAllAdmins()
+    {
+        await using var db = DbContextFactory.Create(nameof(PlayerAction_ShouldContinueNotifyingAllAdmins));
+        var group = await SeedGroupAsync(db);
+        var admin1 = Guid.NewGuid();
+        var admin2 = Guid.NewGuid();
+        group.SetAdmins([admin1, admin2]);
+        await db.SaveChangesAsync();
+        var (match, players) = await SeedMatchAsync(db, group.Id, 1, MatchStatus.Acceptation, acceptAllInvites: false);
+        var push = new PushService(db, Mock.Of<Microsoft.Extensions.Logging.ILogger<PushService>>());
+        var sut = new MatchService(db, BuildRepoMock(db).Object, push, Mock.Of<IReplayUrlService>(),
+            Mock.Of<IBetService>(), Mock.Of<INotificationScheduler>(), TestImageStorage.Create());
+
+        (await sut.AcceptInviteAsPlayerAsync(group.Id, match.Id, players[0].Id, players[0].UserId!.Value, CancellationToken.None)).Success.Should().BeTrue();
+        (await db.UserNotifications.Select(n => n.UserId).ToListAsync()).Should().BeEquivalentTo([admin1, admin2]);
+    }
+
+    [Fact]
+    public async Task MatchUpdate_ShouldNotifyParticipantsOnlyWhenDetailsChange()
+    {
+        await using var db = DbContextFactory.Create(nameof(MatchUpdate_ShouldNotifyParticipantsOnlyWhenDetailsChange));
+        var group = await SeedGroupAsync(db);
+        var date = DateTime.UtcNow.AddDays(3);
+        var (match, players) = await SeedMatchAsync(db, group.Id, 2, MatchStatus.Acceptation, playedAtUtc: date);
+        var push = new PushService(db, Mock.Of<Microsoft.Extensions.Logging.ILogger<PushService>>());
+        var sut = new MatchService(db, BuildRepoMock(db).Object, push, Mock.Of<IReplayUrlService>(),
+            Mock.Of<IBetService>(), Mock.Of<INotificationScheduler>(), TestImageStorage.Create());
+
+        (await sut.UpdateAsync(group.Id, match.Id, new UpdateMatchDto(match.Id, date, "Boca Jrs"), default)).Success.Should().BeTrue();
+        (await db.UserNotifications.CountAsync()).Should().Be(0);
+        (await sut.UpdateAsync(group.Id, match.Id, new UpdateMatchDto(match.Id, date.AddHours(1), "Novo campo"), default)).Success.Should().BeTrue();
+        var notifications = await db.UserNotifications.ToListAsync();
+        notifications.Should().HaveCount(2);
+        notifications.Select(n => n.UserId).Should().BeEquivalentTo(players.Select(p => p.UserId!.Value));
+        notifications.Should().OnlyContain(n => n.Type == "match_changed" && n.Body.Contains("Boca Jrs") && n.Body.Contains("Novo campo"));
+    }
+
+    [Fact]
+    public async Task DeletingFutureOpenMatch_ShouldNotifyParticipantsOnce()
+    {
+        await using var db = DbContextFactory.Create(nameof(DeletingFutureOpenMatch_ShouldNotifyParticipantsOnce));
+        var group = await SeedGroupAsync(db);
+        var (match, players) = await SeedMatchAsync(db, group.Id, 2, MatchStatus.Acceptation,
+            playedAtUtc: DateTime.UtcNow.AddDays(2));
+        var push = new PushService(db, Mock.Of<Microsoft.Extensions.Logging.ILogger<PushService>>());
+        var sut = new MatchService(db, BuildRepoMock(db).Object, push, Mock.Of<IReplayUrlService>(),
+            Mock.Of<IBetService>(), Mock.Of<INotificationScheduler>(), TestImageStorage.Create());
+        (await sut.DeleteAsync(group.Id, match.Id, default)).Success.Should().BeTrue();
+        var notices = await db.UserNotifications.Where(n => n.Type == "match_cancelled").ToListAsync();
+        notices.Select(n => n.UserId).Should().BeEquivalentTo(players.Select(p => p.UserId!.Value));
+        (await sut.DeleteAsync(group.Id, match.Id, default)).Success.Should().BeTrue();
+        (await db.UserNotifications.CountAsync()).Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AssignedTeams_ShouldNotifyEachPlayerWithTheirOwnUniformAndFallback(bool secondColorAvailable)
+    {
+        await using var db = DbContextFactory.Create($"{nameof(AssignedTeams_ShouldNotifyEachPlayerWithTheirOwnUniformAndFallback)}-{secondColorAvailable}");
+        var group = await SeedGroupAsync(db);
+        var (match, players) = await SeedMatchAsync(db, group.Id, 3, MatchStatus.MatchMaking,
+            acceptAllInvites: true, defineTeamsIfPossible: false);
+        var colorA = new TeamColorEntity(group.Id, "Azul", "#0000FF");
+        var colorB = new TeamColorEntity(group.Id, "Branco", "#FFFFFF");
+        db.TeamColors.AddRange(colorA, colorB);
+        match.SetTeamColors(colorA.Id, secondColorAvailable ? colorB.Id : null);
+        await db.SaveChangesAsync();
+        var push = new PushService(db, Mock.Of<Microsoft.Extensions.Logging.ILogger<PushService>>());
+        var sut = new MatchService(db, BuildRepoMock(db).Object, push, Mock.Of<IReplayUrlService>(),
+            Mock.Of<IBetService>(), Mock.Of<INotificationScheduler>(), TestImageStorage.Create());
+
+        var dto = new AssignTeamsDto { TeamAMatchPlayerIds = [players[0].Id], TeamBMatchPlayerIds = [players[1].Id, players[2].Id] };
+        (await sut.AssignTeamsAsync(group.Id, match.Id, dto, CancellationToken.None)).Success.Should().BeTrue();
+        var notifications = await db.UserNotifications.Where(n => n.Type == "teams_assigned").ToListAsync();
+        notifications.Should().HaveCount(3);
+        notifications.Single(n => n.UserId == players[0].UserId).Body.Should().Contain("Seu time é Azul.");
+        if (secondColorAvailable)
+            notifications.Where(n => n.UserId != players[0].UserId).Should().OnlyContain(n => n.Body.Contains("Seu time é Branco."));
+        else
+            notifications.Where(n => n.UserId != players[0].UserId).Should().OnlyContain(n => !n.Body.Contains("Seu time é"));
     }
 }

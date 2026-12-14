@@ -58,6 +58,173 @@ public class PaymentServiceCoverageTests
     // ── GetMonthlyGridAsync ───────────────────────────────────────────────────
 
     [Fact]
+    public async Task FutureYear_OnlyShowsExplicitPaidMonths_InBothViews()
+    {
+        await using var db = DbContextFactory.Create(nameof(FutureYear_OnlyShowsExplicitPaidMonths_InBothViews));
+        var year = DateTime.UtcNow.Year + 1;
+        var seed = await SeedGroupWithPlayerAsync(db, monthlyFee: 50m);
+        var paid = new MonthlyPaymentEntity(seed.Group.Id, seed.Player.Id, year, 3, 50m);
+        paid.MarkAsPaid(null, null, null, null);
+        db.MonthlyPayments.Add(paid);
+        db.MonthlyPayments.Add(new MonthlyPaymentEntity(seed.Group.Id, seed.Player.Id, year, 4, 50m));
+        await db.SaveChangesAsync();
+        var sut = MakeSut(db);
+        var grid = await sut.GetMonthlyGridAsync(seed.Group.Id, year);
+        var own = await sut.GetMyMonthlyRowAsync(seed.Group.Id, seed.User.Id, year);
+        grid.Data!.Players.Single().Months.Select(m => m.Month).Should().Equal(3);
+        own.Data!.Months.Select(m => m.Month).Should().Equal(3);
+        (await db.MonthlyPayments.CountAsync()).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task FutureYear_WithoutRecordsHasNoPendingMonths()
+    {
+        await using var db = DbContextFactory.Create(nameof(FutureYear_WithoutRecordsHasNoPendingMonths));
+        var seed = await SeedGroupWithPlayerAsync(db, monthlyFee: 50m);
+        var year = DateTime.UtcNow.Year + 1;
+        var sut = MakeSut(db);
+        (await sut.GetMonthlyGridAsync(seed.Group.Id, year)).Data!.Players.Single().Months.Should().BeEmpty();
+        (await sut.GetMyMonthlyRowAsync(seed.Group.Id, seed.User.Id, year)).Data!.Months.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task UpsertMonthly_RejectsDiscountOnPaidAndPreservesCash()
+    {
+        await using var db = DbContextFactory.Create(nameof(UpsertMonthly_RejectsDiscountOnPaidAndPreservesCash));
+        var seed = await SeedGroupWithPlayerAsync(db, monthlyFee: 50m);
+        var record = new MonthlyPaymentEntity(seed.Group.Id, seed.Player.Id, 2024, 1, 50m);
+        record.MarkAsPaid(null, null, null, null);
+        db.MonthlyPayments.Add(record);
+        await db.SaveChangesAsync();
+        var tx = new Mock<IFinancialTransactionService>();
+        var result = await MakeSut(db, tx.Object).UpsertMonthlyPaymentAsync(seed.Group.Id,
+            new UpsertMonthlyPaymentDto { PlayerId = seed.Player.Id, Year = 2024, Month = 1,
+                Status = PaymentStatus.Paid, Discount = 50m }, Guid.NewGuid(), true);
+        result.Status.Should().Be(ResultStatus.Conflict);
+        record.Discount.Should().Be(0);
+        tx.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task UpsertMonthly_RejectsStaleAmount()
+    {
+        await using var db = DbContextFactory.Create(nameof(UpsertMonthly_RejectsStaleAmount));
+        var seed = await SeedGroupWithPlayerAsync(db, monthlyFee: 50m);
+        var record = new MonthlyPaymentEntity(seed.Group.Id, seed.Player.Id, 2024, 1, 60m);
+        db.MonthlyPayments.Add(record);
+        await db.SaveChangesAsync();
+        var result = await MakeSut(db).UpsertMonthlyPaymentAsync(seed.Group.Id,
+            new UpsertMonthlyPaymentDto { PlayerId = seed.Player.Id, Year = 2024, Month = 1,
+                Status = PaymentStatus.Pending, Amount = 70m, ExpectedAmount = 50m }, Guid.NewGuid(), true);
+        result.Status.Should().Be(ResultStatus.Conflict);
+        record.Amount.Should().Be(60m);
+    }
+
+    [Fact]
+    public async Task ExtraDiscount_RejectsPaidChargeWithoutChangingCash()
+    {
+        await using var db = DbContextFactory.Create(nameof(ExtraDiscount_RejectsPaidChargeWithoutChangingCash));
+        var seed = await SeedGroupWithPlayerAsync(db);
+        var charge = new ExtraChargeEntity(seed.Group.Id, "Evento", null, 50m, null, Guid.NewGuid());
+        var payment = new ExtraChargePaymentEntity(charge.Id, seed.Player.Id, seed.Group.Id, 50m);
+        payment.MarkAsPaid(null, null, null, null);
+        db.ExtraCharges.Add(charge);
+        db.ExtraChargePayments.Add(payment);
+        await db.SaveChangesAsync();
+        var tx = new Mock<IFinancialTransactionService>();
+        var sut = MakeSut(db, tx.Object);
+        var individual = await sut.UpsertExtraChargePaymentAsync(seed.Group.Id, charge.Id, seed.Player.Id,
+            new UpsertExtraChargePaymentDto { Status = PaymentStatus.Paid, Discount = 50m }, Guid.NewGuid(), true);
+        individual.Status.Should().Be(ResultStatus.Conflict);
+        var bulk = await sut.BulkDiscountExtraChargeAsync(seed.Group.Id, charge.Id,
+            new BulkExtraChargeDiscountDto { Discount = 50m, PlayerIds = [seed.Player.Id] }, Guid.NewGuid());
+        bulk.Status.Should().Be(ResultStatus.Conflict);
+        payment.Discount.Should().Be(0);
+        tx.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public void MonthlyPayment_ProofIsClearedWhenReopened()
+    {
+        var payment = new MonthlyPaymentEntity(Guid.NewGuid(), Guid.NewGuid(), 2024, 1, 50m);
+        payment.MarkAsPaid(null, "old", "proof.png", "image/png");
+        payment.MarkAsPending();
+        payment.MarkAsPaid(null, null, null, null);
+        payment.ProofBase64.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task MonthlyPayment_ConcurrentAmountUpdatesAreDetected()
+    {
+        const string name = nameof(MonthlyPayment_ConcurrentAmountUpdatesAreDetected);
+        await using var first = DbContextFactory.Create(name);
+        await using var second = DbContextFactory.Create(name);
+        var payment = new MonthlyPaymentEntity(Guid.NewGuid(), Guid.NewGuid(), 2024, 1, 50m);
+        first.MonthlyPayments.Add(payment);
+        await first.SaveChangesAsync();
+        var stale = await second.MonthlyPayments.SingleAsync();
+        payment.SetAmount(60m);
+        await first.SaveChangesAsync();
+        stale.SetAmount(70m);
+        var save = async () => await second.SaveChangesAsync();
+        await save.Should().ThrowAsync<DbUpdateConcurrencyException>();
+    }
+
+    [Fact]
+    public async Task UpsertMonthly_HistoricalPaymentUsesProvidedDateInCash()
+    {
+        await using var db = DbContextFactory.Create(nameof(UpsertMonthly_HistoricalPaymentUsesProvidedDateInCash));
+        var seed = await SeedGroupWithPlayerAsync(db, monthlyFee: 50m);
+        var tx = new Mock<IFinancialTransactionService>();
+        var paidAt = new DateTime(2024, 2, 12, 12, 0, 0, DateTimeKind.Utc);
+        var result = await MakeSut(db, tx.Object).UpsertMonthlyPaymentAsync(seed.Group.Id,
+            new UpsertMonthlyPaymentDto { PlayerId = seed.Player.Id, Year = 2024, Month = 1,
+                Amount = 40m, Status = PaymentStatus.Paid, PaidAt = paidAt }, Guid.NewGuid(), true);
+
+        result.Success.Should().BeTrue();
+        var record = await db.MonthlyPayments.SingleAsync();
+        record.PaidAt.Should().Be(paidAt);
+        tx.Verify(t => t.RecordOrRemovePaymentEntryAsync(seed.Group.Id, TransactionSourceType.MonthlyPayment,
+            record.Id, 40m, It.IsAny<string>(), new DateOnly(2024, 2, 12), true,
+            It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task InitiateMonthly_DoesNotChargeBeforePlayerJoined()
+    {
+        await using var db = DbContextFactory.Create(nameof(InitiateMonthly_DoesNotChargeBeforePlayerJoined));
+        var seed = await SeedGroupWithPlayerAsync(db, monthlyFee: 50m,
+            joinedAt: new DateTime(2024, 3, 15, 0, 0, 0, DateTimeKind.Utc));
+        var result = await MakeSut(db).InitiateMonthlyAsync(seed.Group.Id, 2024, 2);
+        result.Success.Should().BeTrue();
+        (await db.MonthlyPayments.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task UpsertMonthly_AdminCanSetHistoricalAmount()
+    {
+        await using var db = DbContextFactory.Create(nameof(UpsertMonthly_AdminCanSetHistoricalAmount));
+        var seed = await SeedGroupWithPlayerAsync(db, monthlyFee: 50m);
+        var result = await MakeSut(db).UpsertMonthlyPaymentAsync(seed.Group.Id,
+            new UpsertMonthlyPaymentDto { PlayerId = seed.Player.Id, Year = 2024, Month = 1,
+                Amount = 40m, Status = PaymentStatus.Pending }, Guid.NewGuid(), true);
+        result.Success.Should().BeTrue();
+        (await db.MonthlyPayments.SingleAsync()).Amount.Should().Be(40m);
+    }
+
+    [Fact]
+    public async Task UpsertMonthly_PlayerCannotChangeAmount()
+    {
+        await using var db = DbContextFactory.Create(nameof(UpsertMonthly_PlayerCannotChangeAmount));
+        var seed = await SeedGroupWithPlayerAsync(db, monthlyFee: 50m);
+        var result = await MakeSut(db).UpsertMonthlyPaymentAsync(seed.Group.Id,
+            new UpsertMonthlyPaymentDto { PlayerId = seed.Player.Id, Year = 2024, Month = 1,
+                Amount = 1m, Status = PaymentStatus.Paid }, seed.User.Id, false);
+        result.Success.Should().BeFalse();
+        (await db.MonthlyPayments.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
     public async Task GetMonthlyGrid_NoPlayers_ReturnsEmptyGrid()
     {
         await using var db = DbContextFactory.Create(nameof(GetMonthlyGrid_NoPlayers_ReturnsEmptyGrid));
@@ -166,7 +333,7 @@ public class PaymentServiceCoverageTests
     public async Task InitiateMonthly_SecondCall_SkipsExisting()
     {
         await using var db = DbContextFactory.Create(nameof(InitiateMonthly_SecondCall_SkipsExisting));
-        var seed = await SeedGroupWithPlayerAsync(db, monthlyFee: 100m);
+        var seed = await SeedGroupWithPlayerAsync(db, monthlyFee: 100m, joinedAt: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         var sut  = MakeSut(db);
 
         var first  = await sut.InitiateMonthlyAsync(seed.Group.Id, 2026, 5);
@@ -182,7 +349,7 @@ public class PaymentServiceCoverageTests
     public async Task InitiateMonthly_NoSettings_UsesZeroFee()
     {
         await using var db = DbContextFactory.Create(nameof(InitiateMonthly_NoSettings_UsesZeroFee));
-        var seed = await SeedGroupWithPlayerAsync(db); // no settings
+        var seed = await SeedGroupWithPlayerAsync(db, joinedAt: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
 
         var result = await MakeSut(db).InitiateMonthlyAsync(seed.Group.Id, 2026, 4);
 
@@ -194,7 +361,7 @@ public class PaymentServiceCoverageTests
     public async Task IsMonthInitiated_ReflectsRecords()
     {
         await using var db = DbContextFactory.Create(nameof(IsMonthInitiated_ReflectsRecords));
-        var seed = await SeedGroupWithPlayerAsync(db, monthlyFee: 100m);
+        var seed = await SeedGroupWithPlayerAsync(db, monthlyFee: 100m, joinedAt: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         var sut  = MakeSut(db);
 
         (await sut.IsMonthInitiatedAsync(seed.Group.Id, 2026, 5)).Data.Should().BeFalse();
@@ -277,9 +444,9 @@ public class PaymentServiceCoverageTests
     }
 
     [Fact]
-    public async Task UpsertMonthly_AdminFullDiscount_CaixaUsesEffectiveBefore()
+    public async Task UpsertMonthly_AdminFullDiscount_DoesNotCreateIncome()
     {
-        await using var db = DbContextFactory.Create(nameof(UpsertMonthly_AdminFullDiscount_CaixaUsesEffectiveBefore));
+        await using var db = DbContextFactory.Create(nameof(UpsertMonthly_AdminFullDiscount_DoesNotCreateIncome));
         var seed  = await SeedGroupWithPlayerAsync(db, monthlyFee: 100m);
         var today = DateTime.UtcNow;
 
@@ -303,10 +470,10 @@ public class PaymentServiceCoverageTests
         record.Discount.Should().Be(100m);
         record.Status.Should().Be(PaymentStatus.Paid);
 
-        // Desconto integral zera o effective — caixa deve usar o valor anterior (100)
+        // Desconto integral quita a cobrança sem entrada de dinheiro.
         txMock.Verify(s => s.RecordOrRemovePaymentEntryAsync(
             seed.Group.Id, TransactionSourceType.MonthlyPayment, record.Id,
-            100m, It.IsAny<string>(), It.IsAny<DateOnly>(),
+            0m, It.IsAny<string>(), It.IsAny<DateOnly>(),
             true, It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -585,7 +752,7 @@ public class PaymentServiceCoverageTests
 
         txMock.Verify(s => s.RecordOrRemovePaymentEntryAsync(
             seed.Group.Id, TransactionSourceType.ExtraCharge, payment.Id,
-            50m, It.IsAny<string>(), It.IsAny<DateOnly>(),
+            0m, It.IsAny<string>(), It.IsAny<DateOnly>(),
             true, It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -714,7 +881,7 @@ public class PaymentServiceCoverageTests
 
         txMock.Verify(s => s.RecordOrRemovePaymentEntryAsync(
             seed.Group.Id, TransactionSourceType.ExtraCharge, payment.Id,
-            60m, It.IsAny<string>(), It.IsAny<DateOnly>(),
+            0m, It.IsAny<string>(), It.IsAny<DateOnly>(),
             true, It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 

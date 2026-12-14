@@ -9,6 +9,11 @@ public sealed class UpsertMonthlyPaymentDto
     public int           Month          { get; set; }
     public PaymentStatus Status         { get; set; }
 
+    // Valor da competência, editável apenas pelo financeiro.
+    public decimal?      Amount         { get; set; }
+    public decimal?      ExpectedAmount { get; set; }
+    public DateTime?     PaidAt         { get; set; }
+
     // Apenas admin pode enviar desconto
     public decimal?      Discount       { get; set; }
     public string?       DiscountReason { get; set; }

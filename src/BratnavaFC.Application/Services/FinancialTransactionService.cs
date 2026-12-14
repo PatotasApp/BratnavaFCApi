@@ -261,16 +261,15 @@ public sealed class FinancialTransactionService : IFinancialTransactionService
             }
             else if (amount <= 0)
             {
-                // Desconto total aplicado após o pagamento — remove a entrada existente
-                _db.GroupTransactions.Remove(existing);
-                await _db.SaveChangesAsync(ct);
+                // Uma isenção não comprova devolução de dinheiro já recebido.
+                return;
             }
-            else if (existing.Amount != amount || existing.Date != date)
+            else if (existing.Amount != amount)
             {
                 // Valor ou data do pagamento mudou — substitui pelo registro correto
                 _db.GroupTransactions.Remove(existing);
                 var updated = new GroupTransactionEntity(
-                    groupId, amount, description, date, sourceType, sourceId, playerName);
+                    groupId, amount, description, existing.Date, sourceType, sourceId, playerName);
                 _db.GroupTransactions.Add(updated);
                 await _db.SaveChangesAsync(ct);
             }
@@ -339,24 +338,7 @@ public sealed class FinancialTransactionService : IFinancialTransactionService
                         TransactionSourceType.MonthlyPayment, m.Id, name));
                     created++;
                 }
-                else if (effective <= 0)
-                {
-                    // Desconto total aplicado após o pagamento — remove entrada existente
-                    idsToDelete.Add(existing.Id);
-                    updated++;
-                }
-                else if (existing.Amount != effective || existing.Date != paidDate)
-                {
-                    // Valor ou data diverge — remove e recria com os dados do pagamento
-                    idsToDelete.Add(existing.Id);
-                    var name = playerMap.GetValueOrDefault(m.PlayerId, "Jogador");
-                    _db.GroupTransactions.Add(new GroupTransactionEntity(
-                        groupId, effective,
-                        $"Mensalidade {_monthNames[m.Month - 1]}/{m.Year} – {name}",
-                        paidDate,
-                        TransactionSourceType.MonthlyPayment, m.Id, name));
-                    updated++;
-                }
+                // Preserve lançamentos já conciliados durante a sincronização.
                 // else: valor idêntico — no-op
             }
         }
@@ -395,24 +377,6 @@ public sealed class FinancialTransactionService : IFinancialTransactionService
                             : DateOnly.FromDateTime(DateTime.UtcNow),
                         TransactionSourceType.ExtraCharge, e.Id, playerName));
                     created++;
-                }
-                else if (effective <= 0)
-                {
-                    idsToDelete.Add(existing.Id);
-                    updated++;
-                }
-                else if (existing.Amount != effective)
-                {
-                    idsToDelete.Add(existing.Id);
-                    var playerName = playerMap.GetValueOrDefault(e.PlayerId, "Jogador");
-                    _db.GroupTransactions.Add(new GroupTransactionEntity(
-                        groupId, effective,
-                        $"{e.ChargeName} – {playerName}",
-                        e.PaidAt.HasValue
-                            ? DateOnly.FromDateTime(e.PaidAt.Value)
-                            : DateOnly.FromDateTime(DateTime.UtcNow),
-                        TransactionSourceType.ExtraCharge, e.Id, playerName));
-                    updated++;
                 }
             }
         }

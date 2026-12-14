@@ -28,9 +28,6 @@ public static class BalancedTeamSearch
         if (!result.Success) return StrategyHelpers.BuildEmptyResult(players);
         var lookup = result.Data!;
         var candidates = selected.Select(p => new BalanceCandidate(p, StrategyHelpers.GetOrCreateStats(lookup, p.Id, p.Name))).ToList();
-        if (!useHistory && candidates.Any(p => !p.Player.IsGoalkeeper && !p.Stats.IsPlayingAlternateRole &&
-            (!p.Stats.AttackRatingNorm.HasValue || !p.Stats.DefenseRatingNorm.HasValue || !p.Stats.PhysicalRatingNorm.HasValue)))
-            return StrategyHelpers.BuildEmptyResult(players);
         var search = Generate(candidates, 2, settings.PlayersPerTeam, optionsCount, useHistory, ct);
         PlayerWeightDto Convert(BalanceCandidate c) => new(c.Player.Id, StrategyHelpers.EffectiveWeight(c.Stats))
         {

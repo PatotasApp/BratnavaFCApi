@@ -53,8 +53,8 @@ public sealed class ConquistaService : IConquistaService
             ?? seasons.FirstOrDefault(s => s.Contains(now)) ?? seasons.LastOrDefault();
         var season = selected?.Year ?? TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, BrazilTz).Year;
         var players = await _db.Players.AsNoTracking()
-            .Where(p => p.GroupId == groupId && !p.IsGuest)
-            .Select(p => new PlayerRef(p.Id, p.UserId, p.Name, p.IsGoalkeeper))
+            .Where(p => p.GroupId == groupId && (!p.IsGuest || p.UserId != null))
+            .Select(p => new PlayerRef(p.Id, p.UserId, p.Name, p.IsGoalkeeper, p.IsGuest))
             .ToListAsync(ct);
         var projections = await _db.PlayerStatProjections.AsNoTracking()
             .Where(x => x.GroupId == groupId)
@@ -68,7 +68,8 @@ public sealed class ConquistaService : IConquistaService
         var current = selected is null
             ? projections.Where(x => x.Season == season).ToDictionary(x => x.PlayerId)
             : await SeasonProjectionsAsync(groupId, selected, ct);
-        var participatingPlayers = players.Where(p => lifetime.ContainsKey(p.Id)).ToList();
+        var participatingPlayers = players.Where(p => !p.IsGuest && lifetime.ContainsKey(p.Id)).ToList();
+        var members = players.Where(p => !p.IsGuest).ToList();
         var sampleSize = participatingPlayers.Count;
 
         var result = new GroupConquistasDto
@@ -98,7 +99,8 @@ public sealed class ConquistaService : IConquistaService
                 participatingPlayers.Select(p => lifetime[p.Id].Mvps).ToArray(), sampleSize));
 
             AddEvents(dto, stats, lifetime.Values.ToList(), sampleSize, player.IsGoalkeeper);
-            dto.Temporada = BuildSeasonStandings(player.Id, players, current);
+            dto.Temporada = BuildSeasonStandings(player.Id,
+                player.IsGuest ? members.Append(player).ToList() : members, current);
             dto.Titulos = titles.Where(x => x.PlayerId == player.Id).Select(t => MapTitle(t, seasons)).ToList();
             result.Players.Add(dto);
         }
@@ -295,7 +297,7 @@ public sealed class ConquistaService : IConquistaService
     private static PlayerStatProjectionEntity Empty(Guid groupId, Guid playerId) =>
         new(groupId, playerId, 0, Array.Empty<PlayerMatchStatContributionEntity>());
 
-    private sealed record PlayerRef(Guid Id, Guid? UserId, string Name, bool IsGoalkeeper);
+    private sealed record PlayerRef(Guid Id, Guid? UserId, string Name, bool IsGoalkeeper, bool IsGuest);
 
     private static TimeZoneInfo ResolveBrazilTz()
     {

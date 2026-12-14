@@ -9,6 +9,8 @@ using BratnavaFC.Domain.Enums;
 using BratnavaFC.Infrastructure.Cloudflare;
 using BratnavaFC.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BratnavaFC.Application.Services;
 
@@ -22,6 +24,7 @@ public sealed class MatchService : IMatchService
     private readonly INotificationScheduler _scheduler;
     private readonly IImageStorageService _images;
     private readonly IConquistaProjectionService? _conquistaProjection;
+    private readonly ILogger<MatchService> _logger;
 
     public MatchService(
         AppDbContext context,
@@ -31,7 +34,8 @@ public sealed class MatchService : IMatchService
         IBetService bets,
         INotificationScheduler scheduler,
         IImageStorageService images,
-        IConquistaProjectionService? conquistaProjection = null)
+        IConquistaProjectionService? conquistaProjection = null,
+        ILogger<MatchService>? logger = null)
     {
         _context    = context;
         _repository = repository;
@@ -41,6 +45,7 @@ public sealed class MatchService : IMatchService
         _scheduler  = scheduler;
         _images = images;
         _conquistaProjection = conquistaProjection;
+        _logger = logger ?? NullLogger<MatchService>.Instance;
     }
 
     public async Task<Result<List<MatchDetailsDto>>> GetAllAsync(Guid groupId, CancellationToken ct = default)
@@ -242,6 +247,9 @@ public sealed class MatchService : IMatchService
 
             TeamAGoals = match.TeamAGoals,
             TeamBGoals = match.TeamBGoals,
+            QuickTeamAGoals = match.QuickTeamAGoals,
+            QuickTeamBGoals = match.QuickTeamBGoals,
+            QuickGoals = match.GetQuickGoals(),
 
             TeamAColor = match.TeamAColorNameSnapshot is null && match.TeamAColor is null
                 ? null
@@ -299,6 +307,14 @@ public sealed class MatchService : IMatchService
                 $"Limite de {MatchConstants.MaxSimultaneousActiveMatches} partidas simultâneas atingido. " +
                 "Finalize uma partida antes de criar outra.");
 
+        var availableColors = await _context.TeamColors.AsNoTracking()
+            .Where(c => c.GroupId == groupId && c.IsActive).ToListAsync(ct);
+        if (availableColors.Count >= 2 && match.TeamAColorId is null && match.TeamBColorId is null)
+        {
+            match.InitializeTeamColorsRandomly(availableColors);
+            match.CaptureTeamColorSnapshot(true, availableColors.First(c => c.Id == match.TeamAColorId));
+            match.CaptureTeamColorSnapshot(false, availableColors.First(c => c.Id == match.TeamBColorId));
+        }
         _repository.Add(match);
 
         await SyncPlayersFromGroupCoreAsync(groupId, match, ct);
@@ -372,6 +388,11 @@ public sealed class MatchService : IMatchService
         if (match is null)
             return Result.Fail("Partida não encontrada.", ResultStatus.NotFound);
 
+        var previousDate = match.PlayedAt;
+        var previousPlace = match.PlaceName;
+        var previousAddress = match.PlaceAddress;
+        var previousLatitude = match.PlaceLatitude;
+        var previousLongitude = match.PlaceLongitude;
         match.UpdateDetails(groupId, dto.PlayedAt, dto.PlaceName,
             matchIdFromRoute: matchId, dtoId: dto.Id,
             placeAddress: dto.PlaceAddress,
@@ -382,6 +403,23 @@ public sealed class MatchService : IMatchService
         await _context.SaveChangesAsync(ct);
         await _scheduler.RescheduleMatchRemindersAsync(matchId, groupId, match.PlayedAt, ct);
         await _scheduler.RescheduleMatchNoQuorumReminderAsync(matchId, groupId, match.PlayedAt, ct);
+        if ((previousDate >= DateTime.UtcNow || match.PlayedAt >= DateTime.UtcNow)
+            && (previousDate != match.PlayedAt || previousPlace != match.PlaceName || previousAddress != match.PlaceAddress
+                || previousLatitude != match.PlaceLatitude || previousLongitude != match.PlaceLongitude))
+        {
+            try
+            {
+                var recipients = await _context.MatchPlayers.AsNoTracking()
+                    .Where(p => p.MatchId == matchId && p.InviteResponse != InviteResponse.Rejected && p.Player!.UserId != null)
+                    .Select(p => p.Player!.UserId!.Value).Distinct().ToListAsync(ct);
+                if (recipients.Count > 0)
+                    await _push.SendToUsersAsync(recipients, "Partida alterada",
+                        $"Antes: {NotificationContentFormatter.MatchDetails(previousDate, previousPlace)}. Agora: {NotificationContentFormatter.MatchDetails(match.PlayedAt, match.PlaceName)}. Confira o local no app.",
+                        new Dictionary<string, string> { ["type"] = "match_changed", ["groupId"] = groupId.ToString(), ["matchId"] = matchId.ToString() },
+                        ct, groupId);
+            }
+            catch (Exception ex) { _logger.LogWarning(ex, "Falha ao avisar alteração da partida {MatchId}.", matchId); }
+        }
         return Result.Ok("Partida atualizada com sucesso.");
     }
 
@@ -417,11 +455,26 @@ public sealed class MatchService : IMatchService
 
         match.EnsureCanDelete();
 
+        var recipients = match.PlayedAt >= DateTime.UtcNow && match.Status >= MatchStatus.Acceptation
+            ? await _context.MatchPlayers.AsNoTracking()
+                .Where(p => p.MatchId == matchId && p.InviteResponse != InviteResponse.Rejected && p.Player!.UserId != null)
+                .Select(p => p.Player!.UserId!.Value).Distinct().ToListAsync(ct)
+            : [];
         await _scheduler.CancelMatchRemindersAsync(matchId, ct);
         await _scheduler.CancelMatchNoQuorumReminderAsync(matchId, ct);
         await _scheduler.CancelMvpAutoFinalizeAsync(matchId, ct);
         _repository.Remove(match);
         await _repository.SaveChangesAsync(ct);
+        if (recipients.Count > 0)
+        {
+            try
+            {
+                await _push.SendToUsersAsync(recipients, "Partida cancelada",
+                    $"A partida de {NotificationContentFormatter.MatchDetails(match.PlayedAt, match.PlaceName)} foi cancelada.",
+                    new Dictionary<string, string> { ["type"] = "match_cancelled", ["groupId"] = groupId.ToString() }, ct, groupId);
+            }
+            catch (Exception ex) { _logger.LogWarning(ex, "Falha ao avisar cancelamento da partida {MatchId}.", matchId); }
+        }
         return Result.Ok("Partida removida com sucesso.");
     }
 
@@ -451,7 +504,7 @@ public sealed class MatchService : IMatchService
 
         await _context.SaveChangesAsync(ct);
 
-        _ = NotifyNewlyAddedToMatchAsync(groupId, matchId, existingPlayerIds, ct);
+        await NotifyNewlyAddedToMatchAsync(groupId, matchId, existingPlayerIds, ct);
 
         return Result.Ok();
     }
@@ -540,18 +593,12 @@ public sealed class MatchService : IMatchService
         if (matchPlayer is null)
             return Result.Fail("Jogador não encontrado nesta partida.", ResultStatus.NotFound);
 
-        if (matchPlayer.Player is { IsGuest: true, UserId: not null } guest)
+        if (matchPlayer.Player is { IsGuest: true, UserId: not null } guest &&
+            (!performedByAdmin || performedByUserId == guest.UserId))
         {
-            if (performedByAdmin && accept)
-                _context.ParticipationActionHistory.Add(new ParticipationActionHistoryEntity(
-                    groupId, "match", matchId, guest.Id, GuestMatchInvitations.Action,
-                    performedByUserId: performedByUserId, performedByAdmin: true));
-            else if (!performedByAdmin)
-            {
-                var invited = await GuestMatchInvitations.MatchIdsAsync(_context, groupId, guest.Id, guest.UserId.Value, ct);
-                if (!invited.Contains(matchId))
-                    return Result.Fail("Você não foi convidado para esta partida.", ResultStatus.Forbidden);
-            }
+            var invited = await GuestMatchInvitations.MatchIdsAsync(_context, groupId, guest.Id, guest.UserId.Value, ct);
+            if (!invited.Contains(matchId))
+                return Result.Fail("O jogador não foi convidado para esta partida.", ResultStatus.Forbidden);
         }
 
         MatchPlayerEntity? promoted = null;
@@ -638,13 +685,14 @@ public sealed class MatchService : IMatchService
         if (transaction is not null)
             await transaction.CommitAsync(ct);
 
+        var actorToExclude = performedByAdmin ? performedByUserId : null;
         if (action == "waiting")
-            _ = NotifyWaitingListAsync(groupId, matchId, matchPlayer.PlayerId, ct);
+            await NotifyWaitingListAsync(groupId, matchId, matchPlayer.PlayerId, ct, actorToExclude);
         else
-            _ = NotifyAttendanceAsync(groupId, matchId, matchPlayer.PlayerId, action == "accepted", ct);
+            await NotifyAttendanceAsync(groupId, matchId, matchPlayer.PlayerId, action == "accepted", ct, actorToExclude);
 
         if (promoted is not null)
-            _ = NotifyPromotedFromWaitingListAsync(groupId, matchId, promoted.PlayerId, ct);
+            await NotifyPromotedFromWaitingListAsync(groupId, matchId, promoted.PlayerId, ct, actorToExclude);
 
         return Result.Ok(action switch
         {
@@ -724,7 +772,7 @@ public sealed class MatchService : IMatchService
         if (match.AutoSetMvpIfAllVoted(tieRule, tieMax))
         {
             await _context.SaveChangesAsync(ct);
-            _ = NotifyMvpDefinedAsync(groupId, matchId, ct);
+            await NotifyMvpDefinedAsync(groupId, matchId, ct);
         }
 
         return Result.Ok("Partida atualizada com sucesso.");
@@ -819,7 +867,7 @@ public sealed class MatchService : IMatchService
         await _scheduler.CancelMvpAutoFinalizeAsync(matchId, ct);
 
         await NotifyMatchFinalizedAsync(groupId, matchId, ct);
-        _ = NotifyMvpDefinedAsync(groupId, matchId, ct);
+        await NotifyMvpDefinedAsync(groupId, matchId, ct);
 
         return Result.Ok("Partida atualizada com sucesso.");
     }
@@ -904,7 +952,8 @@ public sealed class MatchService : IMatchService
         match.SwapPlayers(mpA.Id, mpB.Id);
 
         await _context.SaveChangesAsync(ct);
-        _ = NotifyTeamsAssignedAsync(groupId, matchId, ct);
+        try { await NotifyTeamsAssignedAsync(groupId, matchId, ct); }
+        catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar troca de times da partida {MatchId}.", matchId); }
         return Result.Ok("Partida atualizada com sucesso.");
     }
 
@@ -930,7 +979,7 @@ public sealed class MatchService : IMatchService
 
     public async Task<Result> SetPlayerRoleAsync(
         Guid groupId, Guid matchId, Guid matchPlayerId,
-        SetPlayerRoleDto dto, CancellationToken ct)
+        SetPlayerRoleDto dto, CancellationToken ct, Guid? performedByUserId = null)
     {
         var groupCheck = await EnsureGroupExistsAsync(groupId, ct);
         if (!groupCheck.Success) return groupCheck;
@@ -995,9 +1044,9 @@ public sealed class MatchService : IMatchService
         await _context.SaveChangesAsync(ct);
         if (transaction is not null) await transaction.CommitAsync(ct);
         if (movedToWaiting && player.InviteResponse == InviteResponse.Waiting)
-            _ = NotifyWaitingListAsync(groupId, matchId, player.PlayerId, ct);
+            await NotifyWaitingListAsync(groupId, matchId, player.PlayerId, ct, performedByUserId);
         foreach (var p in promoted)
-            _ = NotifyPromotedFromWaitingListAsync(groupId, matchId, p.PlayerId, ct);
+            await NotifyPromotedFromWaitingListAsync(groupId, matchId, p.PlayerId, ct, performedByUserId);
         return Result.Ok("Partida atualizada com sucesso.");
     }
 
@@ -1187,6 +1236,43 @@ public sealed class MatchService : IMatchService
         }
 
         return Result.Ok("Gol adicionado com sucesso.");
+    }
+
+    public async Task<Result> ChangeQuickGoalAsync(Guid groupId, Guid matchId, int team, AddGoalRequestDto? dto, CancellationToken ct, Guid? quickGoalId = null)
+    {
+        if (team is not (1 or 2)) return Result.Fail("Time inválido.");
+        var match = await _context.Matches.Include(m => m.Players).Include(m => m.Goals)
+            .FirstOrDefaultAsync(m => m.Id == matchId && m.GroupId == groupId, ct);
+        if (match is null) return Result.Fail("Partida não encontrada.", ResultStatus.NotFound);
+        if ((team == 1 ? match.QuickTeamAGoals : match.QuickTeamBGoals) <= 0)
+            return Result.Fail("Não há gol sem autor para este time.");
+        var quickGoal = quickGoalId.HasValue ? match.GetQuickGoals().FirstOrDefault(g => g.Id == quickGoalId && g.Team == team) : null;
+        if (quickGoalId.HasValue && quickGoal is null) return Result.Fail("Gol sem autor não encontrado.", ResultStatus.NotFound);
+        if (dto is not null)
+        {
+            var scorer = match.Players.FirstOrDefault(p => p.PlayerId == dto.ScorerPlayerId);
+            if (scorer is null || scorer.Team != (dto.IsOwnGoal ? (team == 1 ? 2 : 1) : team))
+                return Result.Fail("O autor não pertence ao time do gol.");
+            var assist = dto.AssistPlayerId is null ? null : match.Players.FirstOrDefault(p => p.PlayerId == dto.AssistPlayerId);
+            if (dto.AssistPlayerId.HasValue && assist is null) return Result.Fail("Assistente não encontrado na partida.");
+            match.AddGoalByMatchPlayer(scorer.Id, assist?.Id, MatchTimeParser.ParseToSeconds(dto.Time ?? quickGoal?.Time), dto.IsOwnGoal);
+        }
+        match.RemoveQuickGoal(team, quickGoalId);
+        await _context.SaveChangesAsync(ct);
+        return Result.Ok(dto is null ? "Gol removido." : "Autor do gol atualizado.");
+    }
+
+    public async Task<Result> ClearGoalAuthorAsync(Guid groupId, Guid matchId, Guid goalId, CancellationToken ct)
+    {
+        var match = await _context.Matches.Include(m => m.Players).Include(m => m.Goals)
+            .FirstOrDefaultAsync(m => m.Id == matchId && m.GroupId == groupId, ct);
+        if (match is null) return Result.Fail("Partida não encontrada.", ResultStatus.NotFound);
+        var goal = match.Goals.FirstOrDefault(g => g.Id == goalId);
+        if (goal is null) return Result.Fail("Gol não encontrado.", ResultStatus.NotFound);
+        match.ClearGoalAuthor(goalId);
+        _context.Goals.Remove(goal);
+        await _context.SaveChangesAsync(ct);
+        return Result.Ok("Autor e assistência removidos do gol.");
     }
 
     public async Task<Result> UpdateGoalAsync(Guid groupId, Guid matchId, Guid goalId, UpdateGoalRequestDto dto, CancellationToken ct)
@@ -1630,10 +1716,13 @@ public sealed class MatchService : IMatchService
         if (matchData is null)
             return Result<MatchAcceptationDto>.Fail("Partida não encontrada.", ResultStatus.NotFound);
 
-        var invitedPlayerIds = (await _context.ParticipationActionHistory.AsNoTracking()
+        var inviteEvents = await _context.ParticipationActionHistory.AsNoTracking()
             .Where(h => h.GroupId == groupId && h.SubjectType == "match" && h.SubjectId == matchId && h.PerformedByAdmin &&
-                (h.Action == GuestMatchInvitations.Action || h.Action == "accepted" || h.Action == "waiting"))
-            .Select(h => h.PlayerId).ToListAsync(ct)).ToHashSet();
+                (h.Action == GuestMatchInvitations.Action || h.Action == GuestMatchInvitations.CancelAction || h.Action == "accepted" || h.Action == "waiting"))
+            .Select(h => new { h.PlayerId, h.Action, h.CreateDate, h.Id }).ToListAsync(ct);
+        var invitedPlayerIds = inviteEvents.GroupBy(h => h.PlayerId)
+            .Where(g => g.OrderByDescending(h => h.CreateDate).ThenByDescending(h => h.Id).First().Action != GuestMatchInvitations.CancelAction)
+            .Select(g => g.Key).ToHashSet();
         var applications = await _context.MatchApplications.AsNoTracking()
             .Where(a => a.GroupId == groupId && a.MatchId == matchId &&
                 (a.Status == MatchApplicationStatus.PendingPlayer || a.Status == MatchApplicationStatus.Accepted))
@@ -1823,26 +1912,10 @@ public sealed class MatchService : IMatchService
         if (dto is null)
             return Result<MatchMatchMakingDto>.Fail("Partida não encontrada.", ResultStatus.NotFound);
 
-        var missingProfileCount = await _context.MatchPlayers
-            .AsNoTracking()
-            .Where(mp => mp.MatchId == matchId
-                && mp.Player!.Status == Status.Active
-                && mp.InviteResponse == InviteResponse.Accepted
-                && !mp.IsGoalkeeper
-                && !mp.DidNotPlay && !mp.Player.IsGoalkeeper
-                && (mp.Player.AttackRating == null
-                    || mp.Player.DefenseRating == null
-                    || mp.Player.OverallRating == null))
-            .CountAsync(ct);
-
         var finalizedMatchCount = await new ChampionshipStatsSource(_context).CountDrawGamesUpToThreeAsync(groupId, ct);
 
-        dto.CanGenerateByProfile = missingProfileCount == 0;
-        dto.ProfileGenerationBlockedReason = missingProfileCount == 0
-            ? null
-            : missingProfileCount == 1
-                ? "1 jogador de linha ainda não tem o perfil completo. Cadastre ataque, defesa e físico."
-                : $"{missingProfileCount} jogadores de linha ainda não têm o perfil completo. Cadastre ataque, defesa e físico.";
+        dto.CanGenerateByProfile = true;
+        dto.ProfileGenerationBlockedReason = null;
         dto.CanGenerateByAlgorithm = finalizedMatchCount >= 3;
         dto.AlgorithmGenerationBlockedReason = ChampionshipStatsSource.AlgorithmBlockedReason(finalizedMatchCount);
 
@@ -1866,6 +1939,9 @@ public sealed class MatchService : IMatchService
                 Status = (short)m.Status,
                 m.TeamAGoals,
                 m.TeamBGoals,
+                m.QuickTeamAGoals,
+                m.QuickTeamBGoals,
+                m.QuickGoalsData,
 
                 Players = m.Players.Select(p => new
                 {
@@ -2062,6 +2138,9 @@ public sealed class MatchService : IMatchService
             Status = baseData.Status,
             TeamAGoals = baseData.TeamAGoals,
             TeamBGoals = baseData.TeamBGoals,
+            QuickTeamAGoals = baseData.QuickTeamAGoals,
+            QuickTeamBGoals = baseData.QuickTeamBGoals,
+            QuickGoals = System.Text.Json.JsonSerializer.Deserialize<List<MatchEntity.QuickGoalRecord>>(baseData.QuickGoalsData) ?? [],
             ComputedMvps = computedMvps,
             VoteCounts = voteCounts,
             Votes = individualVotes,
@@ -2480,6 +2559,9 @@ public sealed class MatchService : IMatchService
 
             TeamAGoals = match.TeamAGoals,
             TeamBGoals = match.TeamBGoals,
+            QuickTeamAGoals = match.QuickTeamAGoals,
+            QuickTeamBGoals = match.QuickTeamBGoals,
+            QuickGoals = match.GetQuickGoals(),
 
             TeamAColor = match.TeamAColorNameSnapshot is null && match.TeamAColor is null
                 ? null
@@ -2525,6 +2607,10 @@ public sealed class MatchService : IMatchService
 
     public async Task<Result> InviteLinkedGuestAsync(Guid groupId, Guid matchId, Guid playerId, Guid adminId, CancellationToken ct)
     {
+        await using var transaction = _context.Database.CurrentTransaction is null
+            ? await _context.Database.BeginTransactionAsync(ct) : null;
+        if (_context.Database.IsNpgsql())
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({matchId.ToString()}))", ct);
         var match = await _context.Matches.Include(m => m.Players)
             .FirstOrDefaultAsync(m => m.Id == matchId && m.GroupId == groupId, ct);
         if (match is null) return Result.Fail("Partida não encontrada.", ResultStatus.NotFound);
@@ -2541,17 +2627,27 @@ public sealed class MatchService : IMatchService
         if (!player.UserId.HasValue)
         {
             await _context.SaveChangesAsync(ct);
+            if (transaction is not null)
+            {
+                await transaction.CommitAsync(ct);
+                await transaction.DisposeAsync();
+            }
             return await AcceptInviteAsync(groupId, matchId, player.Id, ct, adminId);
         }
         var invited = await GuestMatchInvitations.MatchIdsAsync(_context, groupId, player.Id, player.UserId!.Value, ct);
         if (invited.Contains(matchId))
         {
             await _context.SaveChangesAsync(ct);
+            if (transaction is not null) await transaction.CommitAsync(ct);
             return Result.Ok("Convidado já incluído.");
         }
+        var existingParticipant = match.Players.First(p => p.PlayerId == playerId);
+        if (existingParticipant.InviteResponse == InviteResponse.Rejected && existingParticipant.AutoRejectedByAbsenceId is null)
+            existingParticipant.RestoreInviteResponse(InviteResponse.None);
         _context.ParticipationActionHistory.Add(new ParticipationActionHistoryEntity(groupId, "match", matchId, playerId,
             GuestMatchInvitations.Action, performedByUserId: adminId, performedByAdmin: true));
         await _context.SaveChangesAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
         try
         {
             await _push.SendDataOnlyToUsersAsync([player.UserId.Value], new Dictionary<string, string>
@@ -2564,6 +2660,55 @@ public sealed class MatchService : IMatchService
         }
         catch { /* O convite já foi salvo; a notificação é secundária. */ }
         return Result.Ok("Convite enviado.");
+    }
+
+    public async Task<Result> CancelLinkedGuestInviteAsync(Guid groupId, Guid matchId, Guid playerId, Guid adminId, CancellationToken ct)
+    {
+        await using var transaction = _context.Database.CurrentTransaction is null
+            ? await _context.Database.BeginTransactionAsync(ct) : null;
+        if (_context.Database.IsNpgsql())
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({matchId.ToString()}))", ct);
+        var match = await LoadMatchForDomainActionsAsync(groupId, matchId, ct);
+        if (match is null) return Result.Fail("Partida não encontrada.", ResultStatus.NotFound);
+        if (match.Status != MatchStatus.Acceptation) return Result.Fail("A partida não está aceitando convites.", ResultStatus.Conflict);
+        var participant = match.Players.FirstOrDefault(p => p.PlayerId == playerId);
+        if (participant?.Player is not { IsGuest: true, UserId: not null } guest)
+            return Result.Fail("Convidado com conta não encontrado nesta partida.", ResultStatus.NotFound);
+        if (!(await GuestMatchInvitations.MatchIdsAsync(_context, groupId, playerId, guest.UserId.Value, ct)).Contains(matchId))
+            return Result.Fail("Não há convite ativo para este jogador.", ResultStatus.Conflict);
+
+        var releasedSlot = participant.InviteResponse == InviteResponse.Accepted;
+        if (participant.InviteResponse is InviteResponse.Accepted or InviteResponse.Waiting)
+            participant.RestoreInviteResponse(InviteResponse.None);
+        var applications = await _context.MatchApplications.Where(a => a.GroupId == groupId && a.MatchId == matchId &&
+            a.UserId == guest.UserId.Value && (a.GuestPlayerId == null || a.GuestPlayerId == playerId) &&
+            (a.Status == MatchApplicationStatus.PendingPlayer || a.Status == MatchApplicationStatus.Accepted)).ToListAsync(ct);
+        foreach (var application in applications) application.Cancel();
+        _context.ParticipationActionHistory.Add(new ParticipationActionHistoryEntity(groupId, "match", matchId, playerId,
+            GuestMatchInvitations.CancelAction, performedByUserId: adminId, performedByAdmin: true));
+
+        MatchPlayerEntity? promoted = null;
+        if (releasedSlot)
+        {
+            var settings = await _context.GroupSettings.Where(x => x.GroupId == groupId)
+                .Select(x => new { x.MaxPlayers, x.PrioritizeGoalkeepers }).FirstOrDefaultAsync(ct);
+            var accepted = match.Players.Count(x => x.InviteResponse == InviteResponse.Accepted);
+            var goalkeepers = match.Players.Count(x => x.InviteResponse == InviteResponse.Accepted && x.IsGoalkeeper);
+            promoted = match.Players.Where(x => x.InviteResponse == InviteResponse.Waiting)
+                .OrderBy(x => x.InviteRespondedAt ?? DateTimeOffset.MaxValue).ThenBy(x => x.CreateDate)
+                .FirstOrDefault(x => MatchCapacityPolicy.HasCapacity(settings?.MaxPlayers ?? 0,
+                    settings?.PrioritizeGoalkeepers == true, x.IsGoalkeeper, accepted, goalkeepers));
+            if (promoted is not null)
+            {
+                promoted.PromoteFromWaitingList();
+                _context.ParticipationActionHistory.Add(new ParticipationActionHistoryEntity(groupId, "match", matchId,
+                    promoted.PlayerId, "promoted", "Promovido automaticamente da lista de espera."));
+            }
+        }
+        await _context.SaveChangesAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
+        if (promoted is not null) _ = NotifyPromotedFromWaitingListAsync(groupId, matchId, promoted.PlayerId, ct);
+        return Result.Ok("Convite cancelado.");
     }
 
     public async Task<Result> AddGuestToMatchAsync(Guid groupId, Guid matchId, AddGuestToMatchDto dto, CancellationToken ct)
@@ -2649,7 +2794,7 @@ public sealed class MatchService : IMatchService
                 groupId: groupId,
                 cancellationToken: ct);
         }
-        catch { /* notificação não crítica */ }
+        catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar novos participantes da partida {MatchId}.", matchId); }
     }
 
     private Task NotifyMatchInviteAsync(Guid groupId, MatchEntity match, CancellationToken ct) =>
@@ -2702,9 +2847,9 @@ public sealed class MatchService : IMatchService
 
     /// <summary>
     /// Notifica admins sobre confirmação/recusa de presença.
-    /// Fire-and-forget — não bloqueia a resposta do endpoint.
+    /// Aguarda o envio antes de encerrar a requisição.
     /// </summary>
-    private async Task NotifyAttendanceAsync(Guid groupId, Guid matchId, Guid playerId, bool accepted, CancellationToken ct)
+    private async Task NotifyAttendanceAsync(Guid groupId, Guid matchId, Guid playerId, bool accepted, CancellationToken ct, Guid? actorToExclude = null)
     {
         try
         {
@@ -2720,28 +2865,28 @@ public sealed class MatchService : IMatchService
 
             if (accepted)
             {
-                await _push.SendToGroupAdminsAsync(
+                await NotifyAdminsExceptAsync(
                     groupId,
                     title: $"{playerName ?? "Jogador"} confirmou presença.",
                     body:  $"Agora são {confirmedCount} confirmados.",
                     data:  new Dictionary<string, string> { ["type"] = "attendance_confirmed", ["groupId"] = groupId.ToString(), ["matchId"] = matchId.ToString() },
-                    ct);
+                    ct, actorToExclude);
 
             }
             else
             {
-                await _push.SendToGroupAdminsAsync(
+                await NotifyAdminsExceptAsync(
                     groupId,
                     title: $"{playerName ?? "Jogador"} recusou presença.",
                     body:  $"Ficou com {confirmedCount} confirmados.",
                     data:  new Dictionary<string, string> { ["type"] = "attendance_rejected", ["groupId"] = groupId.ToString(), ["matchId"] = matchId.ToString() },
-                    ct);
+                    ct, actorToExclude);
             }
         }
-        catch { /* notificação não crítica */ }
+        catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar resposta de presença da partida {MatchId}.", matchId); }
     }
 
-    private async Task NotifyWaitingListAsync(Guid groupId, Guid matchId, Guid playerId, CancellationToken ct)
+    private async Task NotifyWaitingListAsync(Guid groupId, Guid matchId, Guid playerId, CancellationToken ct, Guid? actorToExclude = null)
     {
         try
         {
@@ -2751,20 +2896,20 @@ public sealed class MatchService : IMatchService
                 .FirstOrDefaultAsync(ct);
             if (player is null) return;
 
-            if (player.UserId.HasValue)
+            if (player.UserId.HasValue && player.UserId != actorToExclude)
                 await _push.SendToUserAsync(player.UserId.Value, "Você entrou na lista de espera",
                     "A partida atingiu o limite de jogadores. Avisaremos se uma vaga abrir.",
                     new Dictionary<string, string> { ["type"] = "match_waiting_list", ["groupId"] = groupId.ToString(), ["matchId"] = matchId.ToString() },
                     ct, groupId);
 
-            await _push.SendToGroupAdminsAsync(groupId, $"{player.Name} entrou na lista de espera.",
+            await NotifyAdminsExceptAsync(groupId, $"{player.Name} entrou na lista de espera.",
                 "A pessoa será promovida automaticamente quando chegar a vez dela.",
-                new Dictionary<string, string> { ["type"] = "match_waiting_list", ["groupId"] = groupId.ToString(), ["matchId"] = matchId.ToString() }, ct);
+                new Dictionary<string, string> { ["type"] = "match_waiting_list", ["groupId"] = groupId.ToString(), ["matchId"] = matchId.ToString() }, ct, actorToExclude);
         }
-        catch { /* notificação não crítica */ }
+        catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar entrada na lista de espera da partida {MatchId}.", matchId); }
     }
 
-    private async Task NotifyPromotedFromWaitingListAsync(Guid groupId, Guid matchId, Guid playerId, CancellationToken ct)
+    private async Task NotifyPromotedFromWaitingListAsync(Guid groupId, Guid matchId, Guid playerId, CancellationToken ct, Guid? actorToExclude = null)
     {
         try
         {
@@ -2774,22 +2919,40 @@ public sealed class MatchService : IMatchService
                 .FirstOrDefaultAsync(ct);
             if (player is null) return;
 
-            if (player.UserId.HasValue)
+            if (player.UserId.HasValue && player.UserId != actorToExclude)
                 await _push.SendToUserAsync(player.UserId.Value, "Você entrou na partida!",
                     "Uma vaga abriu e sua presença foi confirmada automaticamente.",
                     new Dictionary<string, string> { ["type"] = "match_waiting_promoted", ["groupId"] = groupId.ToString(), ["matchId"] = matchId.ToString() },
                     ct, groupId);
 
-            await _push.SendToGroupAdminsAsync(groupId, $"{player.Name} saiu da lista de espera.",
+            await NotifyAdminsExceptAsync(groupId, $"{player.Name} saiu da lista de espera.",
                 "A primeira pessoa da fila foi confirmada automaticamente.",
-                new Dictionary<string, string> { ["type"] = "match_waiting_promoted", ["groupId"] = groupId.ToString(), ["matchId"] = matchId.ToString() }, ct);
+                new Dictionary<string, string> { ["type"] = "match_waiting_promoted", ["groupId"] = groupId.ToString(), ["matchId"] = matchId.ToString() }, ct, actorToExclude);
         }
-        catch { /* notificação não crítica */ }
+        catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar promoção da lista de espera da partida {MatchId}.", matchId); }
+    }
+
+    private async Task NotifyAdminsExceptAsync(Guid groupId, string title, string body,
+        Dictionary<string, string> data, CancellationToken ct, Guid? actorToExclude)
+    {
+        if (!actorToExclude.HasValue)
+        {
+            await _push.SendToGroupAdminsAsync(groupId, title, body, data, ct);
+            return;
+        }
+
+        var recipients = await _context.GroupAdmins.AsNoTracking()
+            .Where(admin => admin.GroupId == groupId && admin.UserId != actorToExclude.Value)
+            .Select(admin => admin.UserId)
+            .Distinct()
+            .ToListAsync(ct);
+        if (recipients.Count > 0)
+            await _push.SendToUsersAsync(recipients, title, body, data, ct, groupId);
     }
 
     /// <summary>
     /// Notifica participantes da partida quando o MVP é definido (via votação ou finalização manual).
-    /// Fire-and-forget — não bloqueia a resposta do endpoint.
+    /// Aguarda o envio antes de encerrar a requisição.
     /// </summary>
     private async Task NotifyMvpDefinedAsync(Guid groupId, Guid matchId, CancellationToken ct)
     {
@@ -2811,18 +2974,36 @@ public sealed class MatchService : IMatchService
                 data:  new Dictionary<string, string> { ["type"] = "match_mvp", ["groupId"] = groupId.ToString(), ["matchId"] = matchId.ToString() },
                 groupId: groupId);
         }
-        catch { /* notificação não crítica */ }
+        catch (Exception ex) { _logger.LogWarning(ex, "Falha ao notificar MVP da partida {MatchId}.", matchId); }
     }
 
     private async Task NotifyTeamsAssignedAsync(Guid groupId, Guid matchId, CancellationToken ct)
     {
-        var userIds = await GetMatchParticipantUserIdsAsync(matchId, ct);
-        await _push.SendToUsersAsync(
-            userIds,
-            title: "Times definidos!",
-            body: "Os times da partida foram sorteados. Confira o seu time!",
-            data: new Dictionary<string, string> { ["type"] = "teams_assigned", ["groupId"] = groupId.ToString(), ["matchId"] = matchId.ToString() },
-            groupId: groupId);
+        var colors = await _context.Matches.AsNoTracking()
+            .Where(m => m.Id == matchId && m.GroupId == groupId)
+            .Select(m => new {
+                TeamA = m.TeamAColorNameSnapshot ?? (m.TeamAColor != null ? m.TeamAColor.Name : null),
+                TeamB = m.TeamBColorNameSnapshot ?? (m.TeamBColor != null ? m.TeamBColor.Name : null)
+            }).FirstOrDefaultAsync(ct);
+        if (colors is null) return;
+
+        var participants = await _context.MatchPlayers.AsNoTracking()
+            .Where(mp => mp.MatchId == matchId && mp.InviteResponse == InviteResponse.Accepted && mp.Player!.UserId != null)
+            .Select(mp => new { UserId = mp.Player!.UserId!.Value, mp.Team })
+            .ToListAsync(ct);
+        const string baseMessage = "Os times da partida foram sorteados. Confira o seu time!";
+        var recipients = participants.GroupBy(p => p.UserId).Select(g => {
+            var teams = g.Select(p => p.Team).Distinct().ToList();
+            var color = teams.Count == 1 ? teams[0] switch { 1 => colors.TeamA, 2 => colors.TeamB, _ => null } : null;
+            return new { UserId = g.Key, Body = string.IsNullOrWhiteSpace(color) ? baseMessage : $"{baseMessage} Seu time é {color}." };
+        });
+        foreach (var group in recipients.GroupBy(r => r.Body))
+            await _push.SendToUsersAsync(
+                group.Select(r => r.UserId).ToList(),
+                title: "Times definidos!",
+                body: group.Key,
+                data: new Dictionary<string, string> { ["type"] = "teams_assigned", ["groupId"] = groupId.ToString(), ["matchId"] = matchId.ToString() },
+                cancellationToken: ct, groupId: groupId);
     }
 
     /// <summary>

@@ -111,8 +111,19 @@ public sealed class ModerationService : IModerationService
     {
         var report = await _db.ContentReports.FirstOrDefaultAsync(r => r.Id == reportId, ct);
         if (report is null) return Result.Fail("Denúncia não encontrada.", ResultStatus.NotFound);
+        var wasResolved = report.IsResolved;
         report.Resolve(resolvedByUserId, note);
         await _db.SaveChangesAsync(ct);
+        if (!wasResolved && _push is not null)
+        {
+            try
+            {
+                await _push.SendToUserAsync(report.ReporterUserId, "Denúncia analisada",
+                    "Sua denúncia foi analisada pela equipe. Obrigado por nos avisar.",
+                    new Dictionary<string, string> { ["type"] = "report_resolved" }, ct);
+            }
+            catch (Exception ex) { _logger?.LogWarning(ex, "Falha ao avisar o autor da denúncia {ReportId}.", reportId); }
+        }
         return Result.Ok();
     }
 

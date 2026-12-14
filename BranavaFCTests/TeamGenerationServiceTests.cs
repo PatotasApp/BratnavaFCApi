@@ -1,4 +1,5 @@
 using BratnavaFC.Application.TeamGeneration;
+using BratnavaFC.Application.TeamGeneration.Championship;
 using BratnavaFC.Domain.Common;
 using BratnavaFC.Domain.Dtos;
 using BratnavaFC.Domain.Models;
@@ -11,6 +12,28 @@ public class TeamGenerationServiceTests
 {
     private static TeamGenerationService Sut(IEnumerable<PlayerStats>? stats = null)
         => new(new FakeStatsService(stats ?? []), NullLoggerFactory.Instance);
+
+    [Fact]
+    public async Task Profile_WithMissingRatings_GeneratesCompleteTeams()
+    {
+        var players = TestHelpers.Players(("A", false), ("B", false), ("C", false), ("D", false));
+        var result = await Sut().GenerateAsync(players, StrategyType.Profile, playersPerTeam: 2, includeGoalkeepers: false);
+        result.Success.Should().BeTrue();
+        result.Data!.Options.Should().NotBeEmpty();
+        var option = result.Data.Options.First();
+        option.TeamA.Concat(option.TeamB).Select(p => p.PlayerId).Should().BeEquivalentTo(players.Select(p => p.Id));
+    }
+
+    [Fact]
+    public async Task ChampionshipProfile_WithMissingRatings_GeneratesCompleteTeams()
+    {
+        var players = TestHelpers.Players(("A", false), ("B", false), ("C", false), ("D", false), ("E", false), ("F", false));
+        var service = new ChampionshipTeamDrawService(new FakeStatsService([]));
+        var result = await service.GenerateAsync(players, 3, StrategyType.Profile, includeGoalkeepers: false);
+        result.Success.Should().BeTrue();
+        result.Data.Should().NotBeEmpty();
+        result.Data!.First().Teams.SelectMany(t => t.PlayerIds).Should().BeEquivalentTo(players.Select(p => p.Id));
+    }
 
     // ─── Constructor guards ──────────────────────────────────────────────────
 
