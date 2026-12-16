@@ -9,6 +9,8 @@ public class GroupEntity : InactivatableEntity
     public bool ShowMembersOnProfile { get; private set; }
     /// <summary>Se verdadeiro, convidados de fora veem a lista de gols das partidas em que jogaram.</summary>
     public bool ShowGoalsToGuests { get; private set; }
+    public bool RetrospectiveEnabled { get; private set; }
+    public void SetRetrospectiveEnabled(bool enabled) => RetrospectiveEnabled = enabled;
     public string? ProfileDescription { get; private set; }
     public string? ProfileCity { get; private set; }
     public DateTimeOffset? ScheduleMatchDate { get; private set; }

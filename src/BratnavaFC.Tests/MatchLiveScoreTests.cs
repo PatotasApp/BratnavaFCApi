@@ -6,6 +6,35 @@ namespace BratnavaFC.Tests;
 
 public sealed class MatchLiveScoreTests
 {
+    [Theory]
+    [InlineData(false, 1, 0)]
+    [InlineData(true, 0, 1)]
+    public void ClearingAuthor_PreservesCreditedTeamTimeAndScore(bool ownGoal, int expectedA, int expectedB)
+    {
+        var (match, teamA, _) = StartedMatch();
+        match.AddGoalByMatchPlayer(teamA.Id, null, 990, ownGoal);
+        var goalId = Assert.Single(match.Goals).Id;
+        match.ClearGoalAuthor(goalId);
+        Assert.Empty(match.Goals);
+        var anonymous = Assert.Single(match.GetQuickGoals());
+        Assert.Equal(ownGoal ? 2 : 1, anonymous.Team);
+        Assert.Equal("16:30", anonymous.Time);
+        Assert.Equal(expectedA, match.TeamAGoals);
+        Assert.Equal(expectedB, match.TeamBGoals);
+    }
+    [Fact]
+    public void QuickGoals_KeepIndividualTimesWhenOneIsRemoved()
+    {
+        var (match, _, _) = StartedMatch();
+        match.IncrementReplayGoal(MatchEventType.GolTimeA, "16:30");
+        match.IncrementReplayGoal(MatchEventType.GolTimeA, "16:35");
+        var first = match.GetQuickGoals()[0];
+        var second = match.GetQuickGoals()[1];
+        match.RemoveQuickGoal(1, first.Id);
+        Assert.Equal("16:35", Assert.Single(match.GetQuickGoals()).Time);
+        Assert.Equal(second.Id, Assert.Single(match.GetQuickGoals()).Id);
+        Assert.Equal(1, match.TeamAGoals);
+    }
     [Fact]
     public void QuickAndDetailedGoals_AreCombinedWithoutLosingEitherKind()
     {

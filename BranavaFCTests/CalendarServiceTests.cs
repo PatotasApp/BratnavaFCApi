@@ -12,6 +12,26 @@ namespace BranavaFC.Tests;
 
 public class CalendarServiceTests
 {
+    [Fact]
+    public async Task UpdateEvent_ShouldNotifyOnlyWhenEventChanges()
+    {
+        await using var db = DbContextFactory.Create(nameof(UpdateEvent_ShouldNotifyOnlyWhenEventChanges));
+        var group = await SeedGroupAsync(db);
+        var calendarEvent = new CalendarEventEntity(group.Id, "Churrasco", null, null,
+            new DateOnly(2030, 1, 10), new TimeOnly(19, 0), false, null);
+        db.CalendarEvents.Add(calendarEvent);
+        await db.SaveChangesAsync();
+        var push = new Mock<IPushService>();
+        var sut = MakeSut(db, push: push.Object);
+
+        (await sut.UpdateEventAsync(group.Id, calendarEvent.Id, new UpdateCalendarEventDto())).Success.Should().BeTrue();
+        push.Verify(p => p.SendToGroupAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()), Times.Never);
+        (await sut.UpdateEventAsync(group.Id, calendarEvent.Id, new UpdateCalendarEventDto { Date = "2030-01-11" })).Success.Should().BeTrue();
+        push.Verify(p => p.SendToGroupAsync(group.Id, "Evento atualizado", It.Is<string>(body => body.Contains("11/01/2030")),
+            It.Is<Dictionary<string, string>>(data => data["type"] == "event_updated"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static Mock<IHolidayService> MakeHolidayMock(params HolidayDto[] holidays)

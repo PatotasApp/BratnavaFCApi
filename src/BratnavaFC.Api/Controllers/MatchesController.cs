@@ -871,7 +871,7 @@ public class MatchesController : GroupAuthorizedController
         if (!await IsGroupAdminAsync(groupId, _db, cancellationToken)) return Forbid();
         try
         {
-            var result = await _service.SetPlayerRoleAsync(groupId, matchId, matchPlayerId, dto, cancellationToken);
+            var result = await _service.SetPlayerRoleAsync(groupId, matchId, matchPlayerId, dto, cancellationToken, GetCurrentUserId());
             if (!result.Success)
                 return result.Status == ResultStatus.NotFound ? NotFound(new { error = result.Error }) : BadRequest(new { error = result.Error });
             await _realtime.MatchChangedAsync(groupId, matchId, "match.player.role.changed", cancellationToken);
@@ -887,9 +887,43 @@ public class MatchesController : GroupAuthorizedController
         [FromBody] AddGoalRequestDto dto,
         CancellationToken ct)
     {
+        if (!await CanManageGoalsAsync(groupId, matchId, ct)) return Forbid();
         var result = await _service.AddGoalAsync(groupId, matchId, dto, ct);
         await NotifyMatchChangedIfSuccess(result, groupId, matchId, "match.goal.added", ct);
         return ToResponse(result);
+    }
+
+    [HttpPut("group/{groupId:guid}/{matchId:guid}/quick-goals/{team:int}")]
+    [HttpPut("group/{groupId:guid}/{matchId:guid}/quick-goals/{team:int}/{quickGoalId:guid}")]
+    public async Task<IActionResult> IdentifyQuickGoal(Guid groupId, Guid matchId, int team, [FromBody] AddGoalRequestDto dto, CancellationToken ct, Guid? quickGoalId = null)
+    {
+        if (!await CanManageGoalsAsync(groupId, matchId, ct)) return Forbid();
+        var result = await _service.ChangeQuickGoalAsync(groupId, matchId, team, dto, ct, quickGoalId);
+        await NotifyMatchChangedIfSuccess(result, groupId, matchId, "match.goal.changed", ct);
+        return ToResponse(result);
+    }
+
+    [HttpDelete("group/{groupId:guid}/{matchId:guid}/quick-goals/{team:int}")]
+    [HttpDelete("group/{groupId:guid}/{matchId:guid}/quick-goals/{team:int}/{quickGoalId:guid}")]
+    public async Task<IActionResult> DeleteQuickGoal(Guid groupId, Guid matchId, int team, CancellationToken ct, Guid? quickGoalId = null)
+    {
+        if (!await CanManageGoalsAsync(groupId, matchId, ct)) return Forbid();
+        var result = await _service.ChangeQuickGoalAsync(groupId, matchId, team, null, ct, quickGoalId);
+        await NotifyMatchChangedIfSuccess(result, groupId, matchId, "match.goal.removed", ct);
+        return ToResponse(result);
+    }
+
+    [HttpPut("group/{groupId:guid}/{matchId:guid}/goals/{goalId:guid}/clear-author")]
+    public async Task<IActionResult> ClearGoalAuthor(Guid groupId, Guid matchId, Guid goalId, CancellationToken ct)
+    {
+        if (!await CanManageGoalsAsync(groupId, matchId, ct)) return Forbid();
+        try
+        {
+            var result = await _service.ClearGoalAuthorAsync(groupId, matchId, goalId, ct);
+            await NotifyMatchChangedIfSuccess(result, groupId, matchId, "match.goal.changed", ct);
+            return ToResponse(result);
+        }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
     }
 
     [HttpPut("group/{groupId:guid}/{matchId:guid}/goals/{goalId:guid}")]
@@ -900,12 +934,12 @@ public class MatchesController : GroupAuthorizedController
         [FromBody] UpdateGoalRequestDto dto,
         CancellationToken ct)
     {
-        if (!await IsGroupAdminAsync(groupId, _db, ct)) return Forbid();
+        if (!await CanManageGoalsAsync(groupId, matchId, ct)) return Forbid();
         try
         {
-            await _service.UpdateGoalAsync(groupId, matchId, goalId, dto, ct);
-            await _realtime.MatchChangedAsync(groupId, matchId, "match.goal.changed", ct);
-            return NoContent();
+            var result = await _service.UpdateGoalAsync(groupId, matchId, goalId, dto, ct);
+            await NotifyMatchChangedIfSuccess(result, groupId, matchId, "match.goal.changed", ct);
+            return ToResponse(result);
         }
         catch (InvalidOperationException ex)
         {
@@ -916,17 +950,25 @@ public class MatchesController : GroupAuthorizedController
     [HttpDelete("group/{groupId:guid}/{matchId:guid}/goals/{goalId:guid}")]
     public async Task<IActionResult> RemoveGoal(Guid groupId, Guid matchId, Guid goalId, CancellationToken ct)
     {
-        if (!await IsGroupAdminAsync(groupId, _db, ct)) return Forbid();
+        if (!await CanManageGoalsAsync(groupId, matchId, ct)) return Forbid();
         try
         {
-            await _service.RemoveGoalAsync(groupId, matchId, goalId, ct);
-            await _realtime.MatchChangedAsync(groupId, matchId, "match.goal.removed", ct);
-            return NoContent();
+            var result = await _service.RemoveGoalAsync(groupId, matchId, goalId, ct);
+            await NotifyMatchChangedIfSuccess(result, groupId, matchId, "match.goal.removed", ct);
+            return ToResponse(result);
         }
         catch (InvalidOperationException ex)
         {
             return BadRequest(new { error = ex.Message });
         }
+    }
+
+    private async Task<bool> CanManageGoalsAsync(Guid groupId, Guid matchId, CancellationToken ct)
+    {
+        if (!await IsGroupMemberAsync(groupId, _db, ct)) return false;
+        return await IsGroupAdminAsync(groupId, _db, ct) ||
+            await _db.Matches.AnyAsync(m => m.GroupId == groupId && m.Id == matchId &&
+                m.Status == Domain.Enums.MatchStatus.Started, ct);
     }
 
     [HttpPost("group/{groupId:guid}/{matchId:guid}/matchmaking")]
@@ -1008,6 +1050,15 @@ public class MatchesController : GroupAuthorizedController
         CancellationToken cancellationToken = default)
     {
         if (!await IsGroupMemberAsync(groupId, _db, cancellationToken)) return Forbid();
+        var currentUserId = GetCurrentUserId();
+        if (currentUserId.HasValue)
+        {
+            var guestPlayerId = await _db.Players.AsNoTracking()
+                .Where(p => p.GroupId == groupId && p.UserId == currentUserId.Value && p.IsGuest)
+                .Select(p => (Guid?)p.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (guestPlayerId.HasValue) playerId = guestPlayerId;
+        }
         var result = await _service.GetHistoryAsync(groupId, take, skip, cancellationToken, playerId, includeChampionships);
         if (!result.Success) return BadRequest(new { error = result.Error });
         return Ok(result);
@@ -1070,6 +1121,17 @@ public class MatchesController : GroupAuthorizedController
         return ToResponse(result);
     }
 
+    [HttpDelete("group/{groupId:guid}/{matchId:guid}/guests/{playerId:guid}/invite")]
+    public async Task<IActionResult> CancelLinkedGuestInvite(Guid groupId, Guid matchId, Guid playerId, CancellationToken ct)
+    {
+        if (!await IsGroupAdminAsync(groupId, _db, ct)) return Forbid();
+        var adminId = GetCurrentUserId();
+        if (!adminId.HasValue) return Unauthorized();
+        var result = await _service.CancelLinkedGuestInviteAsync(groupId, matchId, playerId, adminId.Value, ct);
+        if (result.Success) await _realtime.MatchChangedAsync(groupId, matchId, "match.guest.invite.cancelled", ct);
+        return ToResponse(result);
+    }
+
     [HttpPost("group/{groupId:guid}/{matchId:guid}/guests")]
     public async Task<IActionResult> AddGuestToMatch(
         Guid groupId,
@@ -1097,16 +1159,24 @@ public class MatchesController : GroupAuthorizedController
         [FromBody] PublishMatchEventRequest dto,
         CancellationToken ct)
     {
-        if (!await IsGroupAdminAsync(groupId, _db, ct)) return Forbid();
+        if (!await IsGroupAdminAsync(groupId, _db, ct))
+        {
+            if (dto.Type is not (Domain.Enums.MatchEventType.GolTimeA or Domain.Enums.MatchEventType.GolTimeB or Domain.Enums.MatchEventType.Jogada) ||
+                !await IsGroupMemberAsync(groupId, _db, ct) ||
+                !await _db.Matches.AnyAsync(m => m.Id == matchId && m.GroupId == groupId && m.Status == Domain.Enums.MatchStatus.Started, ct)) return Forbid();
+        }
         try
         {
             var queueId = await _eventPublisher.PublishAsync(groupId, matchId, dto.Type, dto.SecondsBeforeStart, dto.DurationSeconds, dto.EventTime, ct);
             if (dto.Type is Domain.Enums.MatchEventType.GolTimeA or Domain.Enums.MatchEventType.GolTimeB)
             {
-                var match = await _db.Matches.FirstOrDefaultAsync(m => m.Id == matchId && m.GroupId == groupId, ct);
+                var match = await _db.Matches
+                    .Include(m => m.Players)
+                    .Include(m => m.Goals)
+                    .FirstOrDefaultAsync(m => m.Id == matchId && m.GroupId == groupId, ct);
                 if (match is null) return NotFound(new { error = "Partida não encontrada." });
 
-                match.IncrementReplayGoal(dto.Type);
+                match.IncrementReplayGoal(dto.Type, dto.GoalTime);
                 await _db.SaveChangesAsync(ct);
             }
             await _realtime.MatchChangedAsync(groupId, matchId, "match.replay-event.published", ct);
@@ -1123,7 +1193,9 @@ public class MatchesController : GroupAuthorizedController
     public async Task<IActionResult> PublishReplayOnly(Guid groupId, Guid matchId,
         [FromBody] PublishMatchEventRequest dto, CancellationToken ct)
     {
-        if (!await IsGroupAdminAsync(groupId, _db, ct)) return Forbid();
+        if (!await IsGroupAdminAsync(groupId, _db, ct) &&
+            (!await IsGroupMemberAsync(groupId, _db, ct) ||
+             !await _db.Matches.AnyAsync(m => m.Id == matchId && m.GroupId == groupId && m.Status == Domain.Enums.MatchStatus.Started, ct))) return Forbid();
         if (dto.Type is not (Domain.Enums.MatchEventType.GolTimeA or Domain.Enums.MatchEventType.GolTimeB))
             return BadRequest(new { error = "Selecione o time do gol." });
         if (!await _db.Matches.AnyAsync(m => m.Id == matchId && m.GroupId == groupId, ct))

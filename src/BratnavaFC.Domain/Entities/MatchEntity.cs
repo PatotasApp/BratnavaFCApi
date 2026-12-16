@@ -1,5 +1,6 @@
 ﻿using BratnavaFC.Domain.Enums;
 
+using System.Text.Json;
 namespace BratnavaFC.Domain.Entities;
 public class MatchEntity : BaseEntity
 {
@@ -31,6 +32,10 @@ public class MatchEntity : BaseEntity
     /// </summary>
     public int QuickTeamAGoals { get; private set; }
     public int QuickTeamBGoals { get; private set; }
+    public string QuickGoalsData { get; private set; } = "[]";
+    public sealed record QuickGoalRecord(Guid Id, int Team, string? Time);
+    public List<QuickGoalRecord> GetQuickGoals() =>
+        JsonSerializer.Deserialize<List<QuickGoalRecord>>(QuickGoalsData) ?? [];
     public string PlaceName { get; private set; } = string.Empty;
     public string? PlaceAddress { get; private set; }
     public double? PlaceLatitude { get; private set; }
@@ -268,6 +273,7 @@ public class MatchEntity : BaseEntity
 
         ActualStartTime = DateTime.UtcNow;
         Status = MatchStatus.Started;
+        PlayGameClock(ActualStartTime.Value);
     }
 
     public void End()
@@ -298,7 +304,7 @@ public class MatchEntity : BaseEntity
         TeamBGoals = Math.Max(0, teamBGoals);
     }
 
-    public void IncrementReplayGoal(Domain.Enums.MatchEventType type)
+    public void IncrementReplayGoal(Domain.Enums.MatchEventType type, string? time = null)
     {
         if (Status != MatchStatus.Started)
             throw new InvalidOperationException("So e possivel incrementar placar por replay quando a partida esta em Started.");
@@ -306,6 +312,7 @@ public class MatchEntity : BaseEntity
         if (type == Domain.Enums.MatchEventType.GolTimeA)
         {
             QuickTeamAGoals++;
+            AddQuickGoalRecord(1, time);
             RecalculateScoreFromGoals();
             return;
         }
@@ -313,8 +320,32 @@ public class MatchEntity : BaseEntity
         if (type == Domain.Enums.MatchEventType.GolTimeB)
         {
             QuickTeamBGoals++;
+            AddQuickGoalRecord(2, time);
             RecalculateScoreFromGoals();
         }
+    }
+
+    private void AddQuickGoalRecord(int team, string? time)
+    {
+        var goals = GetQuickGoals();
+        goals.Add(new QuickGoalRecord(Guid.NewGuid(), team, time));
+        QuickGoalsData = JsonSerializer.Serialize(goals);
+    }
+
+    public void RemoveQuickGoal(int team, Guid? goalId = null)
+    {
+        if (Status != MatchStatus.Started && Status != MatchStatus.PostGame)
+            throw new InvalidOperationException("So e possivel alterar gols durante ou apos a partida.");
+        var records = GetQuickGoals();
+        var record = goalId.HasValue ? records.FirstOrDefault(g => g.Id == goalId && g.Team == team) : null;
+        if (goalId.HasValue && record is null) throw new InvalidOperationException("Gol sem autor nao encontrado.");
+        var count = team == 1 ? QuickTeamAGoals : team == 2 ? QuickTeamBGoals : 0;
+        record ??= count > records.Count(g => g.Team == team) ? null : records.FirstOrDefault(g => g.Team == team);
+        if (record is not null) { records.Remove(record); QuickGoalsData = JsonSerializer.Serialize(records); }
+        if (team == 1 && QuickTeamAGoals > 0) QuickTeamAGoals--;
+        else if (team == 2 && QuickTeamBGoals > 0) QuickTeamBGoals--;
+        else throw new InvalidOperationException("Nao ha gol sem autor para este time.");
+        RecalculateScoreFromGoals();
     }
 
     public void SetTeamColors(Guid? teamAColorId, Guid? teamBColorId)
@@ -331,6 +362,17 @@ public class MatchEntity : BaseEntity
     public void SetTeamColorsRandomly(IReadOnlyList<TeamColorEntity> colors)
     {
         EnsureStatus(MatchStatus.MatchMaking, "So e possivel setar cores quando a partida esta em MatchMaking.");
+        AssignRandomColors(colors);
+    }
+
+    public void InitializeTeamColorsRandomly(IReadOnlyList<TeamColorEntity> colors)
+    {
+        EnsureStatus(MatchStatus.Created, "As cores iniciais so podem ser definidas ao criar a partida.");
+        AssignRandomColors(colors);
+    }
+
+    private void AssignRandomColors(IReadOnlyList<TeamColorEntity> colors)
+    {
 
         if (colors == null || colors.Count == 0)
             throw new InvalidOperationException("Nao ha cores cadastradas para sortear.");
@@ -708,6 +750,23 @@ public class MatchEntity : BaseEntity
 
         Goals.RemoveAt(idx);
 
+        RecalculateScoreFromGoals();
+    }
+
+    public void ClearGoalAuthor(Guid goalId)
+    {
+        if (Status != MatchStatus.Started && Status != MatchStatus.PostGame)
+            throw new InvalidOperationException("So e possivel alterar gols durante ou apos a partida.");
+        var goal = Goals.FirstOrDefault(g => g.Id == goalId)
+            ?? throw new InvalidOperationException("Gol nao encontrado.");
+        var scorer = Players.FirstOrDefault(p => p.Id == goal.ScorerMatchPlayerId);
+        if (scorer is null || scorer.Team is not (1 or 2))
+            throw new InvalidOperationException("Nao foi possivel identificar o time do gol.");
+        var team = goal.IsOwnGoal ? (scorer.Team == 1 ? 2 : 1) : scorer.Team;
+        var time = goal.TimeSeconds is int seconds ? $"{seconds / 60:00}:{seconds % 60:00}" : null;
+        Goals.Remove(goal);
+        if (team == 1) QuickTeamAGoals++; else QuickTeamBGoals++;
+        AddQuickGoalRecord(team, time);
         RecalculateScoreFromGoals();
     }
 

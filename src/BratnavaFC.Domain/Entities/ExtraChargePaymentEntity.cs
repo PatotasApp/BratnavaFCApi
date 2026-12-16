@@ -42,6 +42,13 @@ public sealed class ExtraChargePaymentEntity : BaseEntity
         EventGuestCount = guestCount;
         EventUnitAmount = unitAmount;
     }
+    public void UpdateChargeAmount(decimal unitAmount)
+    {
+        if (Status != PaymentStatus.Pending || unitAmount <= 0) throw new InvalidOperationException("Valor inválido para pagamento.");
+        var units = EventIncludesPlayer.HasValue ? (EventIncludesPlayer.Value ? 1 : 0) + (EventGuestCount ?? 0) : 1;
+        Amount = unitAmount * units;
+        if (EventIncludesPlayer.HasValue) EventUnitAmount = unitAmount;
+    }
     public decimal Discount       { get; private set; }
     public string? DiscountReason { get; private set; }
 

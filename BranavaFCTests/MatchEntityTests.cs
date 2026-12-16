@@ -71,6 +71,15 @@ public sealed class MatchEntityTests
     }
 
     [Fact]
+    public void Start_StartsSharedClockAtMatchStart()
+    {
+        var (match, _, _, _, _) = CreateMatchWithTwoPlayers_MatchMaking();
+        match.Start();
+        Assert.NotNull(match.GameClockRunningSinceUtc);
+        Assert.Equal(match.ActualStartTime, match.GameClockRunningSinceUtc);
+    }
+
+    [Fact]
     public void LinkedGuestWithGroupAccess_CanVoteForMvp()
     {
         var (match, guest, _, voter, target) = CreateMatchWithTwoPlayers_PostGame();
