@@ -241,6 +241,19 @@ public class GroupsController : GroupAuthorizedController
 
     // ── Convites ──────────────────────────────────────────────────────────────
 
+    [HttpGet("{groupId:guid}/invites/sent")]
+    public async Task<IActionResult> GetSentInvitesAsync(Guid groupId, CancellationToken cancellationToken)
+    {
+        if (!await IsAuthorizedForGroupAsync(groupId, _db, cancellationToken)) return Forbid();
+        var rows = await _db.GroupInvites.AsNoTracking()
+            .Where(i => i.GroupId == groupId)
+            .OrderByDescending(i => i.CreateDate).ThenByDescending(i => i.Id)
+            .Select(i => new { i.Id, i.TargetUserId, name = (i.TargetUser.FirstName + " " + i.TargetUser.LastName).Trim(),
+                userName = i.TargetUser.UserName, status = (int)i.Status, i.CreateDate })
+            .ToListAsync(cancellationToken);
+        return Ok(rows);
+    }
+
     /// <summary>Lista os convites pendentes da patota com dados do convidado (visão do admin).</summary>
     [HttpGet("{groupId:guid}/invites/pending")]
     [Authorize(Roles = "User,Admin,GodMode")]

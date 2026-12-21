@@ -5,6 +5,7 @@ public enum GroupInviteStatus
     Pending  = 1,
     Accepted = 2,
     Rejected = 3,
+    Cancelled = 4,
 }
 
 public class GroupInviteEntity : BaseEntity
@@ -40,4 +41,5 @@ public class GroupInviteEntity : BaseEntity
 
     public void Accept() => Status = GroupInviteStatus.Accepted;
     public void Reject() => Status = GroupInviteStatus.Rejected;
+    public void Cancel() => Status = GroupInviteStatus.Cancelled;
 }

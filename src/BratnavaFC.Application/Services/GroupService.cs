@@ -671,6 +671,12 @@ public class GroupService : IGroupService
     {
         try
         {
+            await using var entryTransaction = _context.Database.IsRelational() ? await _context.Database.BeginTransactionAsync(cancellationToken) : null;
+            if (entryTransaction is not null)
+            {
+                var lockKey = $"group-entry:{groupId}:{request.TargetUserId}";
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))", cancellationToken);
+            }
             var groupExists = await _context.Groups.AnyAsync(g => g.Id == groupId, cancellationToken);
             if (!groupExists)
                 return Result<GroupInviteDto>.Fail("Grupo não encontrado.", ResultStatus.NotFound);
@@ -691,6 +697,9 @@ public class GroupService : IGroupService
                             && i.Status == GroupInviteStatus.Pending, cancellationToken);
             if (alreadyPending)
                 return Result<GroupInviteDto>.Fail("Já existe um convite pendente para este usuário.", ResultStatus.BadRequest);
+
+            if (await _context.GroupJoinRequests.AnyAsync(r => r.GroupId == groupId && r.UserId == request.TargetUserId && r.Status == GroupJoinRequestStatus.Pending, cancellationToken))
+                return Result<GroupInviteDto>.Fail("Esta pessoa já solicitou entrada. Responda à solicitação em Acesso à patota.", ResultStatus.BadRequest);
 
             // Validar guest player (se informado)
             string? guestPlayerName = null;
@@ -716,6 +725,7 @@ public class GroupService : IGroupService
             var invite = new GroupInviteEntity(groupId, request.TargetUserId, request.GuestPlayerId);
             _context.GroupInvites.Add(invite);
             await _context.SaveChangesAsync(cancellationToken);
+            if (entryTransaction is not null) await entryTransaction.CommitAsync(cancellationToken);
 
             var group = await _context.Groups.FindAsync([groupId], cancellationToken);
 
@@ -799,7 +809,7 @@ public class GroupService : IGroupService
         if (invite == null)
             return Result.Fail("Convite não encontrado ou já não está pendente.", ResultStatus.NotFound);
 
-        _context.GroupInvites.Remove(invite);
+        invite.Cancel();
         await _context.SaveChangesAsync(cancellationToken);
 
         await NotifyGroupUserSafelyAsync(invite.TargetUserId, groupId, "Convite cancelado",
@@ -818,6 +828,13 @@ public class GroupService : IGroupService
             if (invite == null)
                 return Result.Fail("Convite não encontrado.", ResultStatus.NotFound);
 
+            await using var entryTransaction = _context.Database.IsRelational() ? await _context.Database.BeginTransactionAsync(cancellationToken) : null;
+            if (entryTransaction is not null)
+            {
+                var lockKey = $"group-entry:{invite.GroupId}:{userId}";
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))", cancellationToken);
+                await _context.Entry(invite).ReloadAsync(cancellationToken);
+            }
             if (invite.Status != GroupInviteStatus.Pending)
                 return Result.Fail("Convite não está pendente.", ResultStatus.BadRequest);
 
@@ -911,8 +928,13 @@ public class GroupService : IGroupService
             }
 
             invite.Accept();
+            var overlappingRequests = await _context.GroupJoinRequests
+                .Where(r => r.GroupId == invite.GroupId && r.UserId == userId && r.Status == GroupJoinRequestStatus.Pending)
+                .ToListAsync(cancellationToken);
+            foreach (var pendingRequest in overlappingRequests) pendingRequest.Cancel();
             _context.GroupInvites.Update(invite);
             await _context.SaveChangesAsync(cancellationToken);
+            if (entryTransaction is not null) await entryTransaction.CommitAsync(cancellationToken);
 
             await NotifyAdminsInviteAcceptedAsync(invite.GroupId, thePlayer.Name, invite.Group.Name, cancellationToken);
 
