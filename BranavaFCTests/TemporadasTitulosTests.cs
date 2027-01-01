@@ -37,7 +37,7 @@ public sealed class TemporadasTitulosTests : IClassFixture<CampeonatoPostgresFix
     /// 5 jogadores com 3 jogos cada em março/2026. Gols: P0=5, P1=3, P2=3, P3=1, P4=0.
     /// Vitórias: P0 3, P1 2, P2 1, P3 0, P4 0.
     /// </summary>
-    private async Task<Cenario> MontarAsync(string name, DateTimeOffset now)
+    private async Task<Cenario> MontarAsync(string name, DateTimeOffset now, int games = 3)
     {
         var db = await _fixture.CreateDatabaseAsync(name);
         var group = new GroupEntity("Bratnava FC", null, Guid.NewGuid());
@@ -51,7 +51,7 @@ public sealed class TemporadasTitulosTests : IClassFixture<CampeonatoPostgresFix
 
         int[] goals = [5, 3, 3, 1, 0];
         int[] wins = [3, 2, 1, 0, 0];
-        for (var game = 0; game < 3; game++)
+        for (var game = 0; game < games; game++)
             await AddGameAsync(db, group.Id, Brt(2026, 3, 10 + game, 20),
                 players.Select((p, i) => (p.Id, Goals: game == 0 ? goals[i] : 0, Win: game < wins[i])).ToList());
 
@@ -96,6 +96,39 @@ public sealed class TemporadasTitulosTests : IClassFixture<CampeonatoPostgresFix
         c.Push.Verify(p => p.SendToGroupAsync(c.GroupId, "Temporada 2026/1 encerrada", It.IsAny<string>(),
             It.Is<Dictionary<string, string>>(d => d["type"] == "season_closed" && d["seasonId"] == current.Id.ToString()),
             It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ViradaDoAno_SemNinguemComOMinimoDeJogos_NaoAvisaNemRepete()
+    {
+        // Caso da Patota de Quarta (01/01/2027): 5 jogadores, 1 jogo cada. Nenhuma categoria
+        // tem quem chegue ao mínimo de jogos, então não há título. Antes, cada abertura da
+        // lista de temporadas selava "de novo" e avisava a patota inteira.
+        var c = await MontarAsync(nameof(ViradaDoAno_SemNinguemComOMinimoDeJogos_NaoAvisaNemRepete), Brt(2026, 11, 22, 10), games: 1);
+        Ok(await c.Sut.ListAsync(c.GroupId, Ct));
+
+        c.Clock.Now = Brt(2027, 1, 1, 12);
+        for (var i = 0; i < 3; i++)
+            Ok(await c.Sut.ListAsync(c.GroupId, Ct));
+
+        (await Db(c).SeasonTitles.AsNoTracking().CountAsync()).Should().Be(0);
+        c.Push.Verify(p => p.SendToGroupAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ViradaDoAno_ComTitulos_AvisaUmaVezSo()
+    {
+        var c = await MontarAsync(nameof(ViradaDoAno_ComTitulos_AvisaUmaVezSo), Brt(2026, 11, 22, 10));
+        Ok(await c.Sut.ListAsync(c.GroupId, Ct));
+
+        c.Clock.Now = Brt(2027, 1, 1, 12);
+        for (var i = 0; i < 3; i++)
+            Ok(await c.Sut.ListAsync(c.GroupId, Ct));
+
+        (await Db(c).SeasonTitles.AsNoTracking().CountAsync()).Should().BeGreaterThan(0);
+        c.Push.Verify(p => p.SendToGroupAsync(c.GroupId, It.IsAny<string>(), It.IsAny<string>(),
+            It.Is<Dictionary<string, string>>(d => d["type"] == "season_closed"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
