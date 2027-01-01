@@ -188,7 +188,16 @@ public sealed class ConquistaProjectionService : IConquistaProjectionService
     public async Task<IReadOnlyList<Guid>> SealTitlesAsync(Guid groupId, DateTime? now = null, CancellationToken ct = default)
     {
         var sealedNow = await SealTitlesAsync(groupId, null, now ?? DateTime.UtcNow, ct);
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException) when (sealedNow.Count > 0)
+        {
+            foreach (var entry in _db.ChangeTracker.Entries<SeasonTitleEntity>().Where(e => e.State == EntityState.Added).ToList())
+                entry.State = EntityState.Detached;
+            return [];
+        }
         return sealedNow;
     }
 
@@ -258,6 +267,7 @@ public sealed class ConquistaProjectionService : IConquistaProjectionService
             .ToList();
         if (players.Count < 4) return false;
 
+        var added = false;
         foreach (var category in TitleCategories)
         {
             var valueGroups = players.Where(x => x.Games >= category.MinGames && category.Value(x) > 0)
@@ -268,11 +278,14 @@ public sealed class ConquistaProjectionService : IConquistaProjectionService
 
             for (var i = 0; i < valueGroups.Count; i++)
                 foreach (var player in valueGroups[i])
+                {
                     _db.SeasonTitles.Add(new SeasonTitleEntity(
                         groupId, player.PlayerId, year, category.Category,
                         category.Name, category.Icon, i + 1, category.Value(player), seasonId, scope));
+                    added = true;
+                }
         }
-        return true;
+        return added;
     }
 
     /// <summary>Categorias dos títulos (as mesmas da retrospectiva da temporada).</summary>
