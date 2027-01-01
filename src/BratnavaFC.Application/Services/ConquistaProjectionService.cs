@@ -194,8 +194,6 @@ public sealed class ConquistaProjectionService : IConquistaProjectionService
         }
         catch (DbUpdateException) when (sealedNow.Count > 0)
         {
-            // Duas chamadas ao mesmo tempo na virada: a outra já selou (índice único).
-            // Descarta os títulos desta e não avisa de novo.
             foreach (var entry in _db.ChangeTracker.Entries<SeasonTitleEntity>().Where(e => e.State == EntityState.Added).ToList())
                 entry.State = EntityState.Detached;
             return [];
@@ -269,9 +267,6 @@ public sealed class ConquistaProjectionService : IConquistaProjectionService
             .ToList();
         if (players.Count < 4) return false;
 
-        // Só conta como selada se gravou algum título. Sem nenhum (ninguém com o mínimo de
-        // jogos), a temporada não vira "selada agora" e não dispara o aviso de encerramento;
-        // antes ela voltava a ser avisada a cada consulta da lista de temporadas.
         var added = false;
         foreach (var category in TitleCategories)
         {

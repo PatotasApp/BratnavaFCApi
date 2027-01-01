@@ -341,8 +341,6 @@ public sealed class SpotlightCampeonatoTests : IClassFixture<CampeonatoPostgresF
         await using var db = await _fixture.CreateDatabaseAsync(nameof(JogosSeparados_CadaJogoEhUmaPartida));
         var (groupId, teams) = await CampeonatoEstatisticasTests.PlayChampionshipAsync(db, Caso(HistoryMode.SeparateGames));
         db.ChangeTracker.Clear();
-        // Jogos separados levam a data em que cada jogo foi jogado (o relógio real do teste),
-        // não a data do campeonato. Um relógio fixo quebrava o teste na virada do ano.
         var lastGame = await db.Matches.IgnoreQueryFilters().Where(m => m.ChampionshipId != null).MaxAsync(m => m.PlayedAt);
         var sut = new SpotlightService(db, () => lastGame.AddHours(1));
 

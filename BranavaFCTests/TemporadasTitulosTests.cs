@@ -101,9 +101,6 @@ public sealed class TemporadasTitulosTests : IClassFixture<CampeonatoPostgresFix
     [Fact]
     public async Task ViradaDoAno_SemNinguemComOMinimoDeJogos_NaoAvisaNemRepete()
     {
-        // Caso da Patota de Quarta (01/01/2027): 5 jogadores, 1 jogo cada. Nenhuma categoria
-        // tem quem chegue ao mínimo de jogos, então não há título. Antes, cada abertura da
-        // lista de temporadas selava "de novo" e avisava a patota inteira.
         var c = await MontarAsync(nameof(ViradaDoAno_SemNinguemComOMinimoDeJogos_NaoAvisaNemRepete), Brt(2026, 11, 22, 10), games: 1);
         Ok(await c.Sut.ListAsync(c.GroupId, Ct));
 
